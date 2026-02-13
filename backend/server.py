@@ -281,7 +281,37 @@ async def login(data: UserLogin):
 
 @api_router.get("/auth/me")
 async def get_me(user=Depends(get_current_user)):
-    return {"id": user["id"], "name": user["name"], "email": user["email"], "scans_count": user.get("scans_count", 0)}
+    tier = TIERS.get(user.get("tier", "free"), TIERS["free"])
+    
+    # Get current usage
+    now = datetime.now(timezone.utc)
+    month_key = now.strftime("%Y-%m")
+    usage = await db.usage.find_one({"user_id": user["id"], "month": month_key}, {"_id": 0})
+    scans_used = usage.get("scans", 0) if usage else 0
+    
+    # Get watchlist count
+    watchlist_count = await db.watchlist.count_documents({"user_id": user["id"]})
+    
+    return {
+        "id": user["id"], 
+        "name": user["name"], 
+        "email": user["email"], 
+        "scans_count": user.get("scans_count", 0),
+        "tier": user.get("tier", "free"),
+        "tier_info": tier,
+        "usage": {
+            "scans_used": scans_used,
+            "scans_limit": tier["scans_per_month"],
+            "watchlist_count": watchlist_count,
+            "watchlist_limit": tier["watchlist_items"]
+        },
+        "onboarding_completed": user.get("onboarding_completed", False)
+    }
+
+@api_router.post("/auth/complete-onboarding")
+async def complete_onboarding(user=Depends(get_current_user)):
+    await db.users.update_one({"id": user["id"]}, {"$set": {"onboarding_completed": True}})
+    return {"success": True}
 
 # --- Domain Check ---
 @api_router.post("/tools/domain-check")
