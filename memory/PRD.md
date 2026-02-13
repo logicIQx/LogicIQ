@@ -10,111 +10,145 @@ Build a browser extension (panel-based) for Chrome and Safari called Logic.IQ, f
 - Social authenticity checker (bot/fake follower detection)
 - Commerce item price comparison tool
 - Supplier directory scanner
-- Dark web intelligence dashboard (scam detection, breach monitoring, threat analysis)
-- Various scanners for business/individual productivity and safety
+- Dark web intelligence dashboard
+- Community-driven scam reporting and threat feed
 
 ## Architecture
 - **Frontend**: React 19 + Tailwind CSS + Shadcn UI + Framer Motion + Lucide Icons
 - **Backend**: FastAPI + Motor (async MongoDB)
 - **Database**: MongoDB
-- **AI**: GPT-5.2 via Emergent Integrations (plagiarism, crypto risk, bot detection, threat analysis)
+- **AI**: GPT-5.2 via Emergent Integrations
 - **Auth**: JWT (bcrypt password hashing)
-- **Design**: Liquid Glass Morphism (dark void #02040A, cyan #00F0FF, violet #7000FF)
+- **Design**: Liquid Glass Morphism
 - **Extension**: Chrome Manifest V3 (side panel), Safari Web Extension
 
-## User Personas
-1. **Digital Marketer**: Validates emails, checks domains, detects fake influencer followers
-2. **Content Creator**: AI plagiarism detection before publishing
-3. **E-commerce Seller**: Supplier verification, price comparison, directory scanning
-4. **Crypto Investor**: Wallet address verification, risk assessment
-5. **Security Researcher**: Dark web monitoring, threat intelligence
-6. **Online Consumer**: Website safety checks, scam detection
-
-## Core Requirements
-- [x] JWT authentication (register/login)
-- [x] 11 scanning tools with real-time AI-powered results
-- [x] Batch processing for domains and emails
-- [x] Scan history with expandable results
-- [x] Dashboard with stats and quick tool access
-- [x] Dark web intelligence dashboard with tips and breach data
-- [x] Browser extension (Chrome side panel)
+## Subscription Tiers
+| Tier | Price | Scans/Month | Watchlist | API Access | PDF Reports |
+|------|-------|-------------|-----------|------------|-------------|
+| Free | $0 | 25 | 5 items | No | No |
+| Pro | $19/mo | 500 | 50 items | Yes | Yes |
+| Enterprise | $99/mo | Unlimited | Unlimited | Yes | Yes |
 
 ## What's Been Implemented (Feb 2025)
 
-### Backend Tools (11 Total)
-1. **Domain Checker** (`/api/tools/domain-check`) - DNS, SSL, HTTP verification, batch up to 20
-2. **Email Verifier** (`/api/tools/email-verify`) - Format, MX records, disposable detection, batch up to 50
-3. **AI Plagiarism Checker** (`/api/tools/plagiarism-check`) - GPT-5.2 powered content analysis
-4. **Social Media Scanner** (`/api/tools/social-scan`) - 10 platforms profile finder
-5. **E-commerce Supplier Scanner** (`/api/tools/ecommerce-scan`) - Trust score, SSL, contact, payment checks
-6. **Website Safety Scanner** (`/api/tools/website-safety`) - Security headers, HSTS, CSP analysis
-7. **Crypto Address Checker** (`/api/tools/crypto-check`) - BTC/ETH/SOL validation, Etherscan API, AI risk
-8. **Social Authenticity Checker** (`/api/tools/social-authenticity`) - Bot detection, fake follower analysis
-9. **Commerce Price Checker** (`/api/tools/price-check`) - Multi-platform price scraping, AI market analysis
-10. **Supplier Directory Scanner** (`/api/tools/supplier-directory`) - B2B directory verification (Alibaba, DHgate, etc.)
-11. **Dark Web Intelligence** (`/api/tools/darkweb-check`) - Scam URL detection, threat analysis
+### Backend Tools (11 Scanning Tools)
+1. **Domain Checker** - DNS, SSL, HTTP verification, batch up to 20
+2. **Email Verifier** - Format, MX records, disposable detection, batch up to 50
+3. **AI Plagiarism Checker** - GPT-5.2 powered content analysis
+4. **Social Media Scanner** - 10 platforms profile finder
+5. **E-commerce Supplier Scanner** - Trust score, SSL, contact, payment checks
+6. **Website Safety Scanner** - Security headers, HSTS, CSP analysis
+7. **Crypto Address Checker** - BTC/ETH/SOL validation, Etherscan API, AI risk
+8. **Social Authenticity Checker** - Bot detection, fake follower analysis
+9. **Commerce Price Checker** - Multi-platform price scraping, AI market analysis
+10. **Supplier Directory Scanner** - B2B directory verification
+11. **Dark Web Intelligence** - Scam URL detection, threat analysis
 
-### Dark Web Dashboard Sub-Endpoints
-- `GET /api/darkweb/tips` - 8 security best practices
-- `GET /api/darkweb/recent-breaches` - 4 major breach records
-- `GET /api/darkweb/suspicious-forums` - 7 clearweb sites that should be dark
-- `GET /api/darkweb/stats` - User scan stats and threat distribution
+### Marketability Features
+- **Subscription Tiers**: Free/Pro/Enterprise with usage limits
+- **Usage Tracking**: Monthly scans, watchlist items, 6-month history
+- **Watchlist Monitoring**: Track domains, emails, crypto, URLs with alerts
+- **API Key Management**: Generate/revoke API keys (Pro+ only)
+- **Community Scam Reports**: Submit & browse verified scam reports
+- **Real-time Threat Feed**: Live breaches, tips, community reports
+- **Leaderboard & Gamification**: Top reporters, badges (First Report, Watchdog, Guardian, Legend)
 
-### Frontend Pages (13 Total)
+### Frontend Pages (16 Total)
 1. Landing Page
 2. Login / Register
-3. Dashboard (11 tool cards, stats, recent activity)
+3. Dashboard (11 tool cards)
 4. Domain Checker
 5. Email Verifier
 6. Plagiarism Checker
 7. Social Scanner
 8. E-commerce Scanner
 9. Website Safety
-10. **Crypto Checker** (NEW)
-11. **Social Authenticity / Bot Detector** (NEW)
-12. **Price Checker** (NEW)
-13. **Supplier Directory Scanner** (NEW)
-14. **Dark Web Intelligence Dashboard** (NEW)
+10. Crypto Checker
+11. Social Authenticity / Bot Detector
+12. Price Checker
+13. Supplier Directory Scanner
+14. Dark Web Intelligence Dashboard
 15. Scan History
+16. **Settings** (Account, Usage, API Keys, Billing)
+17. **Watchlist** (Monitoring dashboard)
+18. **Threat Feed** (Live feed, Community Reports, Leaderboard)
 
 ### Browser Extension
 - **Location**: `/app/extension/chrome/`
 - **Type**: Chrome Manifest V3 with Side Panel
 - **Features**: Quick scan, domain check, crypto verify, dark web scan
-- **Safari**: Compatible files at `/app/extension/safari/`
 
-### UI/UX
-- Liquid Glass Morphism theme
-- Organized sidebar with sections (Verification Tools, AI Analysis, Commerce & Safety, Intelligence)
-- Responsive design
-- Dark Web Dashboard highlighted with red accent
+## API Endpoints
+
+### Auth
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `GET /api/auth/me`
+- `POST /api/auth/complete-onboarding`
+
+### Tools (11)
+- `POST /api/tools/domain-check`
+- `POST /api/tools/email-verify`
+- `POST /api/tools/plagiarism-check`
+- `POST /api/tools/social-scan`
+- `POST /api/tools/ecommerce-scan`
+- `POST /api/tools/website-safety`
+- `POST /api/tools/crypto-check`
+- `POST /api/tools/social-authenticity`
+- `POST /api/tools/price-check`
+- `POST /api/tools/supplier-directory`
+- `POST /api/tools/darkweb-check`
+
+### Dark Web Dashboard
+- `GET /api/darkweb/tips`
+- `GET /api/darkweb/recent-breaches`
+- `GET /api/darkweb/suspicious-forums`
+- `GET /api/darkweb/stats`
+
+### Marketability
+- `GET /api/tiers` (public)
+- `GET /api/usage`
+- `GET /api/watchlist`
+- `POST /api/watchlist`
+- `PATCH /api/watchlist/{id}`
+- `DELETE /api/watchlist/{id}`
+- `POST /api/watchlist/{id}/check`
+- `GET /api/api-keys` (Pro+)
+- `POST /api/api-keys` (Pro+)
+- `DELETE /api/api-keys/{id}` (Pro+)
+- `POST /api/reports/scam`
+- `GET /api/reports/scam/check`
+- `GET /api/reports/scam/recent`
+- `POST /api/feedback`
+- `GET /api/threat-feed`
+- `GET /api/leaderboard`
+- `GET /api/scans/{id}/report` (Pro+ PDF)
 
 ## Prioritized Backlog
 
-### P0 (Next)
-- Safari extension build with Xcode
-- Extension store submissions (Chrome Web Store, Apple App Store)
-- Rate limiting per user
+### P0 (Ready for Launch)
+- [x] Core scanning tools (11)
+- [x] Subscription tiers
+- [x] Usage tracking
+- [x] Watchlist monitoring
+- [x] Community scam reports
+- [x] Threat feed
+- [x] Browser extension (Chrome)
 
-### P1
-- Bulk CSV import/export for batch operations
-- Detailed PDF report generation per scan
-- WebSocket real-time updates for long-running scans
-- User settings/profile page
+### P1 (Next Sprint)
+- [ ] Stripe integration for payments
+- [ ] Safari extension build
+- [ ] Email notifications for watchlist alerts
+- [ ] Bulk CSV import/export
+- [ ] PDF report generation (HTML implemented)
 
-### P2
-- Team/organization support
-- Webhook notifications for batch scans
-- Dark/light theme toggle
-- Additional crypto chains (Polygon, Avalanche, etc.)
-
-## Technical Notes
-- All AI features use EMERGENT_LLM_KEY for GPT-5.2
-- Price checker scrapes live e-commerce sites
-- Crypto checker uses free Etherscan API (rate limited)
-- Dark web tips/breaches/forums are curated static data
-- All tool endpoints require JWT authentication
+### P2 (Future)
+- [ ] Team/organization workspaces
+- [ ] Webhook notifications
+- [ ] White-label options
+- [ ] Mobile app
 
 ## Test Reports
-- `/app/test_reports/iteration_1.json` - Initial build testing
-- `/app/test_reports/iteration_2.json` - New tools testing (100% pass rate)
+- `/app/test_reports/iteration_1.json` - Initial build
+- `/app/test_reports/iteration_2.json` - New tools
+- `/app/test_reports/iteration_3.json` - Marketability features (100% pass)
