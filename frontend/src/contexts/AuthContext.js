@@ -54,8 +54,8 @@ export const AuthProvider = ({ children }) => {
     setUser(null);
   };
 
-  const authAxios = useCallback((method, endpoint, data) => {
-    return axios({ method, url: `${API}${endpoint}`, data, headers: { Authorization: `Bearer ${token}` } });
+  const authAxios = useCallback((method, endpoint, data, timeout = 30000) => {
+    return axios({ method, url: `${API}${endpoint}`, data, headers: { Authorization: `Bearer ${token}` }, timeout });
   }, [token]);
 
   return (

@@ -39,7 +39,7 @@ export default function PlagiarismChecker() {
     setLoading(true);
     setResults(null);
     try {
-      const res = await authAxios('post', '/tools/plagiarism-check', { text });
+      const res = await authAxios('post', '/tools/plagiarism-check', { text }, 120000);
       setResults(res.data.results);
       toast.success('Analysis complete');
     } catch (err) {
