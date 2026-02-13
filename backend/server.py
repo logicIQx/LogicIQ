@@ -1,5 +1,6 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.responses import StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -14,9 +15,10 @@ import asyncio
 import aiohttp
 import re
 import json
+import io
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 
@@ -31,7 +33,41 @@ JWT_SECRET = os.environ.get('JWT_SECRET', str(uuid.uuid4()))
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRATION_HOURS = 24
 
-app = FastAPI()
+# --- Subscription Tiers ---
+TIERS = {
+    "free": {
+        "name": "Free",
+        "scans_per_month": 25,
+        "watchlist_items": 5,
+        "batch_limit": 5,
+        "api_access": False,
+        "pdf_reports": False,
+        "priority_support": False,
+        "price": 0
+    },
+    "pro": {
+        "name": "Pro",
+        "scans_per_month": 500,
+        "watchlist_items": 50,
+        "batch_limit": 50,
+        "api_access": True,
+        "pdf_reports": True,
+        "priority_support": False,
+        "price": 19
+    },
+    "enterprise": {
+        "name": "Enterprise",
+        "scans_per_month": -1,  # Unlimited
+        "watchlist_items": -1,
+        "batch_limit": 200,
+        "api_access": True,
+        "pdf_reports": True,
+        "priority_support": True,
+        "price": 99
+    }
+}
+
+app = FastAPI(title="Logic.IQ API", version="1.0.0", description="AI-powered verification and security intelligence platform")
 api_router = APIRouter(prefix="/api")
 security = HTTPBearer()
 
