@@ -93,7 +93,7 @@ export default function Dashboard() {
         <h2 className="text-base md:text-lg font-semibold mb-4" style={{ fontFamily: 'Plus Jakarta Sans' }}>
           Quick Launch
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 stagger-children">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 stagger-children">
           {toolCards.map((tool) => {
             const Icon = tool.icon;
             const count = stats?.scan_types?.[tool.key] || 0;
@@ -101,18 +101,19 @@ export default function Dashboard() {
               <Link
                 key={tool.path}
                 to={tool.path}
-                className="glass-card p-6 group flex flex-col"
+                className={`glass-card p-5 group flex flex-col ${tool.highlight ? 'ring-1 ring-[#FF2E2E]/20' : ''}`}
                 data-testid={`tool-card-${tool.key}`}
+                style={tool.highlight ? { background: 'rgba(255,46,46,0.03)' } : {}}
               >
-                <div className="flex items-start justify-between mb-4">
-                  <div className="w-11 h-11 rounded-2xl flex items-center justify-center transition-transform group-hover:scale-110"
+                <div className="flex items-start justify-between mb-3">
+                  <div className="w-10 h-10 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110"
                     style={{ background: `${tool.color}12`, border: `1px solid ${tool.color}25` }}>
                     <Icon className="w-5 h-5" style={{ color: tool.color }} />
                   </div>
                   <ArrowRight className="w-4 h-4 text-white/20 group-hover:text-white/50 transition-all group-hover:translate-x-1" />
                 </div>
-                <h3 className="text-base font-semibold mb-1">{tool.title}</h3>
-                <p className="text-xs text-white/40 mb-3">{tool.desc}</p>
+                <h3 className="text-sm font-semibold mb-1">{tool.title}</h3>
+                <p className="text-xs text-white/40 mb-2">{tool.desc}</p>
                 <p className="text-xs text-white/20 mt-auto mono">{count} scans</p>
               </Link>
             );
