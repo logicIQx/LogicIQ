@@ -1389,6 +1389,470 @@ async def get_darkweb_stats(user=Depends(get_current_user)):
         "recent_breaches": len(RECENT_BREACH_DATA)
     }
 
+# ============================================================
+# MARKETABILITY FEATURES
+# ============================================================
+
+# --- Watchlist / Monitoring ---
+@api_router.post("/watchlist")
+async def add_to_watchlist(data: WatchlistItem, user=Depends(get_current_user)):
+    tier = await get_user_tier(user)
+    
+    # Check watchlist limit
+    current_count = await db.watchlist.count_documents({"user_id": user["id"]})
+    if tier["watchlist_items"] != -1 and current_count >= tier["watchlist_items"]:
+        raise HTTPException(
+            status_code=429, 
+            detail=f"Watchlist limit reached ({tier['watchlist_items']} items). Upgrade to add more."
+        )
+    
+    # Check if already watching
+    existing = await db.watchlist.find_one({
+        "user_id": user["id"], 
+        "item_type": data.item_type, 
+        "value": data.value.lower()
+    })
+    if existing:
+        raise HTTPException(status_code=400, detail="Item already in watchlist")
+    
+    item_id = str(uuid.uuid4())
+    watchlist_item = {
+        "id": item_id,
+        "user_id": user["id"],
+        "item_type": data.item_type,
+        "value": data.value.lower(),
+        "name": data.name or data.value,
+        "alert_on_change": data.alert_on_change,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "last_checked": None,
+        "last_status": None,
+        "alerts": []
+    }
+    await db.watchlist.insert_one(watchlist_item)
+    
+    return {"id": item_id, "message": "Added to watchlist"}
+
+@api_router.get("/watchlist")
+async def get_watchlist(user=Depends(get_current_user)):
+    items = await db.watchlist.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    tier = await get_user_tier(user)
+    return {
+        "items": items,
+        "count": len(items),
+        "limit": tier["watchlist_items"]
+    }
+
+@api_router.get("/watchlist/{item_id}")
+async def get_watchlist_item(item_id: str, user=Depends(get_current_user)):
+    item = await db.watchlist.find_one({"id": item_id, "user_id": user["id"]}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Watchlist item not found")
+    return item
+
+@api_router.patch("/watchlist/{item_id}")
+async def update_watchlist_item(item_id: str, data: WatchlistUpdateRequest, user=Depends(get_current_user)):
+    update_data = {}
+    if data.name is not None:
+        update_data["name"] = data.name
+    if data.alert_on_change is not None:
+        update_data["alert_on_change"] = data.alert_on_change
+    
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    
+    result = await db.watchlist.update_one(
+        {"id": item_id, "user_id": user["id"]},
+        {"$set": update_data}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Watchlist item not found")
+    
+    return {"success": True}
+
+@api_router.delete("/watchlist/{item_id}")
+async def delete_watchlist_item(item_id: str, user=Depends(get_current_user)):
+    result = await db.watchlist.delete_one({"id": item_id, "user_id": user["id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Watchlist item not found")
+    return {"success": True}
+
+@api_router.post("/watchlist/{item_id}/check")
+async def check_watchlist_item(item_id: str, user=Depends(get_current_user)):
+    """Run a scan on a watchlist item"""
+    item = await db.watchlist.find_one({"id": item_id, "user_id": user["id"]}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Watchlist item not found")
+    
+    # Check usage limit
+    await check_usage_limit(user)
+    
+    # Run appropriate scan based on type
+    result = None
+    if item["item_type"] == "domain":
+        # Simple domain check
+        domain = item["value"]
+        result = {"domain": domain, "status": "unknown", "dns": False, "ssl": False}
+        try:
+            socket.gethostbyname(domain)
+            result["dns"] = True
+            result["status"] = "active"
+        except:
+            result["status"] = "inactive"
+    
+    elif item["item_type"] == "crypto":
+        # Quick crypto check
+        address = item["value"]
+        result = {"address": address, "valid": True}
+    
+    elif item["item_type"] == "url":
+        # URL safety check
+        url = item["value"]
+        result = {"url": url, "accessible": False}
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+                async with session.get(url if url.startswith("http") else f"https://{url}", ssl=False) as resp:
+                    result["accessible"] = resp.status == 200
+                    result["status_code"] = resp.status
+        except:
+            pass
+    
+    # Update watchlist item
+    await db.watchlist.update_one(
+        {"id": item_id},
+        {
+            "$set": {
+                "last_checked": datetime.now(timezone.utc).isoformat(),
+                "last_status": result
+            }
+        }
+    )
+    
+    return {"item_id": item_id, "result": result}
+
+# --- API Keys Management ---
+@api_router.post("/api-keys")
+async def create_api_key(data: APIKeyRequest, user=Depends(get_current_user)):
+    tier = await get_user_tier(user)
+    if not tier["api_access"]:
+        raise HTTPException(status_code=403, detail="API access requires Pro or Enterprise plan")
+    
+    # Limit to 5 API keys per user
+    existing_count = await db.api_keys.count_documents({"user_id": user["id"], "active": True})
+    if existing_count >= 5:
+        raise HTTPException(status_code=400, detail="Maximum 5 API keys allowed")
+    
+    key_id = str(uuid.uuid4())
+    api_key = generate_api_key()
+    
+    key_doc = {
+        "id": key_id,
+        "user_id": user["id"],
+        "name": data.name,
+        "key": api_key,
+        "active": True,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "last_used": None
+    }
+    await db.api_keys.insert_one(key_doc)
+    
+    # Return full key only once
+    return {"id": key_id, "name": data.name, "key": api_key, "created_at": key_doc["created_at"]}
+
+@api_router.get("/api-keys")
+async def list_api_keys(user=Depends(get_current_user)):
+    tier = await get_user_tier(user)
+    if not tier["api_access"]:
+        raise HTTPException(status_code=403, detail="API access requires Pro or Enterprise plan")
+    
+    keys = await db.api_keys.find(
+        {"user_id": user["id"], "active": True},
+        {"_id": 0, "key": 0}  # Don't return full key
+    ).to_list(10)
+    
+    # Add masked key
+    for key in keys:
+        key_doc = await db.api_keys.find_one({"id": key["id"]}, {"_id": 0, "key": 1})
+        if key_doc:
+            key["key_preview"] = key_doc["key"][:8] + "..." + key_doc["key"][-4:]
+    
+    return {"keys": keys}
+
+@api_router.delete("/api-keys/{key_id}")
+async def revoke_api_key(key_id: str, user=Depends(get_current_user)):
+    result = await db.api_keys.update_one(
+        {"id": key_id, "user_id": user["id"]},
+        {"$set": {"active": False, "revoked_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="API key not found")
+    return {"success": True}
+
+# --- Usage & Billing ---
+@api_router.get("/usage")
+async def get_usage(user=Depends(get_current_user)):
+    tier = await get_user_tier(user)
+    now = datetime.now(timezone.utc)
+    month_key = now.strftime("%Y-%m")
+    
+    usage = await db.usage.find_one({"user_id": user["id"], "month": month_key}, {"_id": 0})
+    scans_used = usage.get("scans", 0) if usage else 0
+    
+    # Get history for last 6 months
+    history = []
+    for i in range(6):
+        past_date = now - timedelta(days=30*i)
+        past_key = past_date.strftime("%Y-%m")
+        past_usage = await db.usage.find_one({"user_id": user["id"], "month": past_key}, {"_id": 0})
+        history.append({
+            "month": past_key,
+            "scans": past_usage.get("scans", 0) if past_usage else 0
+        })
+    
+    # Get watchlist count
+    watchlist_count = await db.watchlist.count_documents({"user_id": user["id"]})
+    
+    return {
+        "current_month": month_key,
+        "scans_used": scans_used,
+        "scans_limit": tier["scans_per_month"],
+        "scans_remaining": max(0, tier["scans_per_month"] - scans_used) if tier["scans_per_month"] != -1 else -1,
+        "watchlist_count": watchlist_count,
+        "watchlist_limit": tier["watchlist_items"],
+        "tier": tier["name"],
+        "history": history
+    }
+
+@api_router.get("/tiers")
+async def get_tiers():
+    """Public endpoint - no auth required"""
+    return {"tiers": TIERS}
+
+# --- PDF Report Generation ---
+@api_router.get("/scans/{scan_id}/report")
+async def generate_scan_report(scan_id: str, user=Depends(get_current_user)):
+    tier = await get_user_tier(user)
+    if not tier["pdf_reports"]:
+        raise HTTPException(status_code=403, detail="PDF reports require Pro or Enterprise plan")
+    
+    scan = await db.scans.find_one({"id": scan_id, "user_id": user["id"]}, {"_id": 0})
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    
+    # Generate HTML report
+    report_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <title>Logic.IQ Scan Report</title>
+        <style>
+            body {{ font-family: 'Segoe UI', Arial, sans-serif; margin: 40px; color: #333; }}
+            .header {{ border-bottom: 3px solid #00F0FF; padding-bottom: 20px; margin-bottom: 30px; }}
+            .logo {{ font-size: 28px; font-weight: bold; color: #02040A; }}
+            .logo span {{ color: #00F0FF; }}
+            .meta {{ color: #666; font-size: 12px; margin-top: 10px; }}
+            .section {{ margin-bottom: 30px; }}
+            .section-title {{ font-size: 18px; font-weight: 600; color: #02040A; margin-bottom: 15px; border-left: 4px solid #00F0FF; padding-left: 12px; }}
+            .result-box {{ background: #f8f9fa; border-radius: 8px; padding: 20px; margin-bottom: 15px; }}
+            .label {{ font-size: 11px; text-transform: uppercase; color: #666; margin-bottom: 5px; }}
+            .value {{ font-size: 16px; font-weight: 500; }}
+            .badge {{ display: inline-block; padding: 4px 12px; border-radius: 4px; font-size: 12px; font-weight: 600; }}
+            .badge-success {{ background: #d4edda; color: #155724; }}
+            .badge-warning {{ background: #fff3cd; color: #856404; }}
+            .badge-danger {{ background: #f8d7da; color: #721c24; }}
+            .list {{ margin: 0; padding-left: 20px; }}
+            .list li {{ margin-bottom: 8px; }}
+            .footer {{ margin-top: 40px; padding-top: 20px; border-top: 1px solid #ddd; font-size: 11px; color: #999; text-align: center; }}
+        </style>
+    </head>
+    <body>
+        <div class="header">
+            <div class="logo">Logic<span>.IQ</span></div>
+            <div class="meta">
+                Scan Report | Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}<br>
+                Scan ID: {scan_id} | Type: {scan['type'].replace('_', ' ').title()}
+            </div>
+        </div>
+        
+        <div class="section">
+            <div class="section-title">Scan Input</div>
+            <div class="result-box">
+                <pre style="margin: 0; white-space: pre-wrap;">{json.dumps(scan.get('input', {}), indent=2)}</pre>
+            </div>
+        </div>
+        
+        <div class="section">
+            <div class="section-title">Results</div>
+            <div class="result-box">
+                <pre style="margin: 0; white-space: pre-wrap;">{json.dumps(scan.get('results', {}), indent=2)}</pre>
+            </div>
+        </div>
+        
+        <div class="footer">
+            This report was generated by Logic.IQ - AI-Powered Intelligence Toolkit<br>
+            &copy; {datetime.now().year} Logic.IQ. All rights reserved.
+        </div>
+    </body>
+    </html>
+    """
+    
+    return StreamingResponse(
+        io.BytesIO(report_html.encode()),
+        media_type="text/html",
+        headers={"Content-Disposition": f"attachment; filename=logiciq-report-{scan_id[:8]}.html"}
+    )
+
+# --- Community Scam Reports ---
+@api_router.post("/reports/scam")
+async def report_scam(data: ReportScamRequest, user=Depends(get_current_user)):
+    report_id = str(uuid.uuid4())
+    report = {
+        "id": report_id,
+        "user_id": user["id"],
+        "url": data.url.lower(),
+        "scam_type": data.scam_type,
+        "description": data.description,
+        "evidence_urls": data.evidence_urls or [],
+        "status": "pending",  # pending, verified, rejected
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "votes": 0
+    }
+    await db.scam_reports.insert_one(report)
+    return {"id": report_id, "message": "Thank you for reporting. Our team will review this."}
+
+@api_router.get("/reports/scam/check")
+async def check_scam_reports(url: str = Query(...), user=Depends(get_current_user)):
+    """Check if a URL has been reported as scam"""
+    url_lower = url.lower()
+    domain = urlparse(url_lower if url_lower.startswith("http") else f"https://{url_lower}").netloc
+    
+    # Check exact URL match
+    url_reports = await db.scam_reports.find(
+        {"url": {"$regex": f".*{re.escape(domain)}.*"}, "status": "verified"},
+        {"_id": 0}
+    ).to_list(10)
+    
+    return {
+        "url": url,
+        "domain": domain,
+        "reports_found": len(url_reports),
+        "is_reported": len(url_reports) > 0,
+        "reports": url_reports[:5]
+    }
+
+@api_router.get("/reports/scam/recent")
+async def get_recent_scam_reports(user=Depends(get_current_user)):
+    """Get recently verified scam reports"""
+    reports = await db.scam_reports.find(
+        {"status": "verified"},
+        {"_id": 0, "user_id": 0}
+    ).sort("created_at", -1).to_list(20)
+    return {"reports": reports}
+
+# --- Feedback System ---
+@api_router.post("/feedback")
+async def submit_feedback(data: FeedbackRequest, user=Depends(get_current_user)):
+    feedback_id = str(uuid.uuid4())
+    feedback = {
+        "id": feedback_id,
+        "user_id": user["id"],
+        "scan_id": data.scan_id,
+        "rating": data.rating,
+        "comment": data.comment,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.feedback.insert_one(feedback)
+    return {"success": True, "message": "Thank you for your feedback!"}
+
+# --- Real-time Threat Feed (Community + Curated) ---
+@api_router.get("/threat-feed")
+async def get_threat_feed(user=Depends(get_current_user)):
+    """Get real-time threat feed combining curated + community data"""
+    
+    # Recent verified scam reports
+    community_reports = await db.scam_reports.find(
+        {"status": "verified"},
+        {"_id": 0, "user_id": 0}
+    ).sort("created_at", -1).to_list(10)
+    
+    # Combine with curated data
+    feed_items = []
+    
+    # Add recent breaches
+    for breach in RECENT_BREACH_DATA[:3]:
+        feed_items.append({
+            "type": "breach",
+            "severity": "high",
+            "title": f"Data Breach: {breach['entity']}",
+            "description": f"{breach['records']} records exposed ({breach['data_exposed']})",
+            "date": breach["date"],
+            "source": "curated"
+        })
+    
+    # Add community reports
+    for report in community_reports[:5]:
+        feed_items.append({
+            "type": "scam_report",
+            "severity": "medium",
+            "title": f"Reported Scam: {report.get('scam_type', 'unknown').replace('_', ' ').title()}",
+            "description": report.get("description", "")[:200] or f"URL: {report['url']}",
+            "date": report.get("created_at", ""),
+            "source": "community"
+        })
+    
+    # Add tips as low severity items
+    for tip in DARK_WEB_TIPS[:2]:
+        feed_items.append({
+            "type": "tip",
+            "severity": "info",
+            "title": f"Security Tip: {tip['category']}",
+            "description": tip["tip"],
+            "source": "curated"
+        })
+    
+    return {"feed": feed_items, "updated_at": datetime.now(timezone.utc).isoformat()}
+
+# --- Leaderboard / Gamification ---
+@api_router.get("/leaderboard")
+async def get_leaderboard(user=Depends(get_current_user)):
+    """Get top contributors (scam reporters)"""
+    pipeline = [
+        {"$match": {"status": "verified"}},
+        {"$group": {"_id": "$user_id", "reports": {"$sum": 1}}},
+        {"$sort": {"reports": -1}},
+        {"$limit": 10}
+    ]
+    
+    top_reporters = []
+    async for doc in db.scam_reports.aggregate(pipeline):
+        reporter = await db.users.find_one({"id": doc["_id"]}, {"_id": 0, "name": 1})
+        if reporter:
+            top_reporters.append({
+                "name": reporter.get("name", "Anonymous")[:2] + "***",
+                "reports": doc["reports"]
+            })
+    
+    # Get user's rank
+    user_reports = await db.scam_reports.count_documents({"user_id": user["id"], "status": "verified"})
+    
+    return {
+        "top_reporters": top_reporters,
+        "your_reports": user_reports,
+        "badges": get_user_badges(user_reports)
+    }
+
+def get_user_badges(report_count: int) -> List[dict]:
+    badges = []
+    if report_count >= 1:
+        badges.append({"name": "First Report", "icon": "🛡️", "description": "Submitted your first scam report"})
+    if report_count >= 5:
+        badges.append({"name": "Watchdog", "icon": "🐕", "description": "5+ verified reports"})
+    if report_count >= 25:
+        badges.append({"name": "Guardian", "icon": "⚔️", "description": "25+ verified reports"})
+    if report_count >= 100:
+        badges.append({"name": "Legend", "icon": "🏆", "description": "100+ verified reports"})
+    return badges
+
 app.include_router(api_router)
 app.add_middleware(
     CORSMiddleware,
