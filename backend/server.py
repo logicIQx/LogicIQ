@@ -159,9 +159,27 @@ def create_token(user_id: str) -> str:
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
+def generate_api_key() -> str:
+    return f"liq_{uuid.uuid4().hex}"
+
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    token = credentials.credentials
+    
+    # Check if it's an API key
+    if token.startswith("liq_"):
+        api_key = await db.api_keys.find_one({"key": token, "active": True}, {"_id": 0})
+        if not api_key:
+            raise HTTPException(status_code=401, detail="Invalid API key")
+        user = await db.users.find_one({"id": api_key["user_id"]}, {"_id": 0})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        # Update last used
+        await db.api_keys.update_one({"key": token}, {"$set": {"last_used": datetime.now(timezone.utc).isoformat()}})
+        return user
+    
+    # Otherwise treat as JWT
     try:
-        payload = jwt.decode(credentials.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
         user = await db.users.find_one({"id": payload["user_id"]}, {"_id": 0})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
@@ -170,6 +188,47 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
+
+# --- Usage & Tier Helpers ---
+async def get_user_tier(user: dict) -> dict:
+    tier_name = user.get("tier", "free")
+    return TIERS.get(tier_name, TIERS["free"])
+
+async def check_usage_limit(user: dict, increment: bool = True) -> dict:
+    """Check if user has remaining scans, return usage info"""
+    tier = await get_user_tier(user)
+    
+    # Get current month's usage
+    now = datetime.now(timezone.utc)
+    month_key = now.strftime("%Y-%m")
+    
+    usage = await db.usage.find_one({"user_id": user["id"], "month": month_key}, {"_id": 0})
+    
+    if not usage:
+        usage = {"user_id": user["id"], "month": month_key, "scans": 0, "created_at": now.isoformat()}
+        await db.usage.insert_one(usage)
+    
+    scans_used = usage.get("scans", 0)
+    scans_limit = tier["scans_per_month"]
+    
+    # -1 means unlimited
+    if scans_limit != -1 and scans_used >= scans_limit:
+        raise HTTPException(
+            status_code=429, 
+            detail=f"Monthly scan limit reached ({scans_limit} scans). Upgrade to Pro for more."
+        )
+    
+    if increment:
+        await db.usage.update_one(
+            {"user_id": user["id"], "month": month_key},
+            {"$inc": {"scans": 1}}
+        )
+    
+    return {
+        "scans_used": scans_used + (1 if increment else 0),
+        "scans_limit": scans_limit,
+        "tier": tier["name"]
+    }
 
 # --- Auth Endpoints ---
 @api_router.post("/auth/register")
