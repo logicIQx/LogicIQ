@@ -13,6 +13,11 @@ import SocialScanner from "./pages/SocialScanner";
 import EcommerceScanner from "./pages/EcommerceScanner";
 import WebsiteSafety from "./pages/WebsiteSafety";
 import ScanHistory from "./pages/ScanHistory";
+import CryptoChecker from "./pages/CryptoChecker";
+import SocialAuthenticity from "./pages/SocialAuthenticity";
+import PriceChecker from "./pages/PriceChecker";
+import SupplierDirectory from "./pages/SupplierDirectory";
+import DarkWebDashboard from "./pages/DarkWebDashboard";
 import "./App.css";
 
 const LoadingScreen = () => (
@@ -51,6 +56,11 @@ function AppRoutes() {
       <Route path="/tools/social" element={<ProtectedRoute><SocialScanner /></ProtectedRoute>} />
       <Route path="/tools/ecommerce" element={<ProtectedRoute><EcommerceScanner /></ProtectedRoute>} />
       <Route path="/tools/safety" element={<ProtectedRoute><WebsiteSafety /></ProtectedRoute>} />
+      <Route path="/tools/crypto" element={<ProtectedRoute><CryptoChecker /></ProtectedRoute>} />
+      <Route path="/tools/authenticity" element={<ProtectedRoute><SocialAuthenticity /></ProtectedRoute>} />
+      <Route path="/tools/price" element={<ProtectedRoute><PriceChecker /></ProtectedRoute>} />
+      <Route path="/tools/supplier" element={<ProtectedRoute><SupplierDirectory /></ProtectedRoute>} />
+      <Route path="/tools/darkweb" element={<ProtectedRoute><DarkWebDashboard /></ProtectedRoute>} />
       <Route path="/history" element={<ProtectedRoute><ScanHistory /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
