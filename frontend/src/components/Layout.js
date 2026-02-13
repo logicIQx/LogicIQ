@@ -132,16 +132,23 @@ export default function Layout({ children }) {
 
         {/* User section */}
         <div className="p-4 border-t border-white/5">
-          <div className="flex items-center gap-3 mb-3 px-2">
+          <Link to="/settings" className="flex items-center gap-3 mb-3 px-2 py-2 rounded-lg hover:bg-white/5 transition-colors">
             <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold"
               style={{ background: 'linear-gradient(135deg, #00F0FF, #7000FF)', color: '#000' }}>
               {user?.name?.charAt(0)?.toUpperCase() || 'U'}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-white truncate">{user?.name || 'User'}</p>
-              <p className="text-xs text-white/40 truncate">{user?.email || ''}</p>
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-medium text-white truncate">{user?.name || 'User'}</p>
+                {user?.tier && user.tier !== 'free' && (
+                  <Crown className="w-3 h-3" style={{ color: user.tier === 'pro' ? '#7000FF' : '#FFB800' }} />
+                )}
+              </div>
+              <p className="text-xs text-white/40 truncate capitalize">
+                {user?.tier || 'Free'} Plan
+              </p>
             </div>
-          </div>
+          </Link>
           <button
             onClick={handleLogout}
             className="sidebar-link w-full hover:!text-[#FF2E2E] hover:!bg-[#FF2E2E]/10"
