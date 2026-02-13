@@ -119,6 +119,31 @@ class DarkWebCheckRequest(BaseModel):
     query: str
     check_type: str = "url"  # url, email, username, domain
 
+# --- New Models for Marketability Features ---
+class WatchlistItem(BaseModel):
+    item_type: str  # domain, email, crypto, url
+    value: str
+    name: Optional[str] = None
+    alert_on_change: bool = True
+
+class WatchlistUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    alert_on_change: Optional[bool] = None
+
+class APIKeyRequest(BaseModel):
+    name: str
+
+class FeedbackRequest(BaseModel):
+    scan_id: str
+    rating: int  # 1-5
+    comment: Optional[str] = None
+
+class ReportScamRequest(BaseModel):
+    url: str
+    scam_type: str  # phishing, fake_shop, crypto_scam, malware, other
+    description: Optional[str] = None
+    evidence_urls: Optional[List[str]] = None
+
 # --- Auth Helpers ---
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
