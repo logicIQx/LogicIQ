@@ -9,7 +9,7 @@
     "sidePanel"
   ],
   "host_permissions": [
-    "https://scan-multi-tool.preview.emergentagent.com/*"
+    "https://smartscan-ext.preview.emergentagent.com/*"
   ],
   "action": {
     "default_title": "Logic.IQ",

@@ -1,6 +1,6 @@
 // Logic.IQ Chrome Extension - Background Service Worker
 
-const API_BASE = 'https://scan-multi-tool.preview.emergentagent.com/api';
+const API_BASE = 'https://smartscan-ext.preview.emergentagent.com/api';
 
 // Open side panel when extension icon is clicked
 chrome.action.onClicked.addListener((tab) => {
