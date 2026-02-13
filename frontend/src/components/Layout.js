@@ -3,17 +3,27 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   LayoutDashboard, Globe, Mail, FileSearch, Users, ShoppingCart,
-  Shield, History, LogOut, Menu, X, ChevronRight, Zap
+  Shield, History, LogOut, Menu, X, ChevronRight, Zap, Wallet, Bot,
+  DollarSign, Building2, Skull
 } from 'lucide-react';
 
 const navItems = [
   { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { type: 'divider', label: 'Verification Tools' },
   { path: '/tools/domain', label: 'Domain Checker', icon: Globe },
   { path: '/tools/email', label: 'Email Verifier', icon: Mail },
+  { path: '/tools/crypto', label: 'Crypto Address', icon: Wallet },
+  { type: 'divider', label: 'AI Analysis' },
   { path: '/tools/plagiarism', label: 'Plagiarism Checker', icon: FileSearch },
+  { path: '/tools/authenticity', label: 'Bot Detector', icon: Bot },
+  { type: 'divider', label: 'Commerce & Safety' },
   { path: '/tools/social', label: 'Social Scanner', icon: Users },
   { path: '/tools/ecommerce', label: 'Supplier Scanner', icon: ShoppingCart },
+  { path: '/tools/supplier', label: 'Directory Scanner', icon: Building2 },
+  { path: '/tools/price', label: 'Price Checker', icon: DollarSign },
   { path: '/tools/safety', label: 'Website Safety', icon: Shield },
+  { type: 'divider', label: 'Intelligence' },
+  { path: '/tools/darkweb', label: 'Dark Web Intel', icon: Skull, highlight: true },
   { path: '/history', label: 'Scan History', icon: History },
 ];
 
