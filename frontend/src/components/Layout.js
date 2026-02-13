@@ -88,19 +88,32 @@ export default function Layout({ children }) {
 
         {/* Navigation */}
         <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto" data-testid="sidebar-nav">
-          {navItems.map(item => {
+          {navItems.map((item, idx) => {
+            if (item.type === 'divider') {
+              return (
+                <div key={idx} className="pt-4 pb-2 px-3">
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-white/20">
+                    {item.label}
+                  </span>
+                </div>
+              );
+            }
             const isActive = location.pathname === item.path;
             const Icon = item.icon;
             return (
               <Link
                 key={item.path}
                 to={item.path}
-                className={`sidebar-link ${isActive ? 'active' : ''}`}
+                className={`sidebar-link ${isActive ? 'active' : ''} ${item.highlight ? 'highlight-link' : ''}`}
                 onClick={() => setSidebarOpen(false)}
                 data-testid={`nav-${item.path.replace(/\//g, '-').slice(1)}`}
+                style={item.highlight && !isActive ? { 
+                  background: 'rgba(255,46,46,0.05)', 
+                  borderColor: 'rgba(255,46,46,0.15)' 
+                } : {}}
               >
-                <Icon className="w-[18px] h-[18px]" />
-                <span>{item.label}</span>
+                <Icon className="w-[18px] h-[18px]" style={item.highlight ? { color: '#FF2E2E' } : {}} />
+                <span style={item.highlight ? { color: '#FF2E2E' } : {}}>{item.label}</span>
                 {isActive && <ChevronRight className="w-4 h-4 ml-auto opacity-50" />}
               </Link>
             );
