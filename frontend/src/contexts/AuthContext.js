@@ -32,6 +32,16 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => { fetchUser(); }, [fetchUser]);
 
+  const refreshUser = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await axios.get(`${API}/auth/me`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setUser(res.data);
+    } catch {}
+  }, [token]);
+
   const login = async (email, password) => {
     const res = await axios.post(`${API}/auth/login`, { email, password });
     localStorage.setItem('logiciq_token', res.data.token);
@@ -59,7 +69,7 @@ export const AuthProvider = ({ children }) => {
   }, [token]);
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout, authAxios }}>
+    <AuthContext.Provider value={{ user, token, loading, login, register, logout, authAxios, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );
