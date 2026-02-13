@@ -65,6 +65,9 @@ function AppRoutes() {
       <Route path="/tools/supplier" element={<ProtectedRoute><SupplierDirectory /></ProtectedRoute>} />
       <Route path="/tools/darkweb" element={<ProtectedRoute><DarkWebDashboard /></ProtectedRoute>} />
       <Route path="/history" element={<ProtectedRoute><ScanHistory /></ProtectedRoute>} />
+      <Route path="/watchlist" element={<ProtectedRoute><Watchlist /></ProtectedRoute>} />
+      <Route path="/threat-feed" element={<ProtectedRoute><ThreatFeed /></ProtectedRoute>} />
+      <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
