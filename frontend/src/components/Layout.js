@@ -117,8 +117,14 @@ export default function Layout({ children }) {
                 } : {}}
               >
                 <Icon className="w-[18px] h-[18px]" style={item.highlight ? { color: '#FF2E2E' } : {}} />
-                <span style={item.highlight ? { color: '#FF2E2E' } : {}}>{item.label}</span>
-                {isActive && <ChevronRight className="w-4 h-4 ml-auto opacity-50" />}
+                <span style={item.highlight ? { color: '#FF2E2E' } : {}} className="flex-1">{item.label}</span>
+                {item.badge && (
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold animate-pulse"
+                    style={{ background: 'rgba(255,46,46,0.2)', color: '#FF2E2E' }}>
+                    {item.badge}
+                  </span>
+                )}
+                {isActive && !item.badge && <ChevronRight className="w-4 h-4 ml-auto opacity-50" />}
               </Link>
             );
           })}
