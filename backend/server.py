@@ -63,6 +63,26 @@ class EcommerceScanRequest(BaseModel):
 class WebsiteSafetyRequest(BaseModel):
     url: str
 
+class CryptoAddressRequest(BaseModel):
+    address: str
+    chain: Optional[str] = "auto"
+
+class SocialAuthenticityRequest(BaseModel):
+    profile_url: str
+    platform: Optional[str] = "auto"
+
+class PriceCheckRequest(BaseModel):
+    product_name: str
+    category: Optional[str] = None
+
+class SupplierDirectoryRequest(BaseModel):
+    supplier_name: str
+    platform: Optional[str] = None
+
+class DarkWebCheckRequest(BaseModel):
+    query: str
+    check_type: str = "url"  # url, email, username, domain
+
 # --- Auth Helpers ---
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
