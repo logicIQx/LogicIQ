@@ -243,11 +243,23 @@ async def register(data: UserRegister):
         "email": data.email,
         "password": hash_password(data.password),
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "scans_count": 0
+        "scans_count": 0,
+        "tier": "free",
+        "onboarding_completed": False
     }
     await db.users.insert_one(user)
     token = create_token(user_id)
-    return {"token": token, "user": {"id": user_id, "name": data.name, "email": data.email}}
+    tier = TIERS["free"]
+    return {
+        "token": token, 
+        "user": {
+            "id": user_id, 
+            "name": data.name, 
+            "email": data.email,
+            "tier": "free",
+            "tier_info": tier
+        }
+    }
 
 @api_router.post("/auth/login")
 async def login(data: UserLogin):
@@ -255,7 +267,17 @@ async def login(data: UserLogin):
     if not user or not verify_password(data.password, user["password"]):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     token = create_token(user["id"])
-    return {"token": token, "user": {"id": user["id"], "name": user["name"], "email": user["email"]}}
+    tier = TIERS.get(user.get("tier", "free"), TIERS["free"])
+    return {
+        "token": token, 
+        "user": {
+            "id": user["id"], 
+            "name": user["name"], 
+            "email": user["email"],
+            "tier": user.get("tier", "free"),
+            "tier_info": tier
+        }
+    }
 
 @api_router.get("/auth/me")
 async def get_me(user=Depends(get_current_user)):
