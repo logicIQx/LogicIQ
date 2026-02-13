@@ -18,6 +18,9 @@ import SocialAuthenticity from "./pages/SocialAuthenticity";
 import PriceChecker from "./pages/PriceChecker";
 import SupplierDirectory from "./pages/SupplierDirectory";
 import DarkWebDashboard from "./pages/DarkWebDashboard";
+import Settings from "./pages/Settings";
+import Watchlist from "./pages/Watchlist";
+import ThreatFeed from "./pages/ThreatFeed";
 import "./App.css";
 
 const LoadingScreen = () => (
