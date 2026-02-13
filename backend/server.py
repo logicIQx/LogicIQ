@@ -529,6 +529,694 @@ async def get_dashboard_stats(user=Depends(get_current_user)):
     recent = await db.scans.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(5)
     return {"total_scans": total_scans, "scan_types": type_counts, "recent_scans": recent, "member_since": user.get("created_at", "")}
 
+# --- Crypto Address Checker ---
+CRYPTO_PATTERNS = {
+    "bitcoin": r"^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$",
+    "ethereum": r"^0x[a-fA-F0-9]{40}$",
+    "solana": r"^[1-9A-HJ-NP-Za-km-z]{32,44}$",
+    "litecoin": r"^[LM3][a-km-zA-HJ-NP-Z1-9]{26,33}$",
+    "dogecoin": r"^D[5-9A-HJ-NP-U][1-9A-HJ-NP-Za-km-z]{32}$",
+    "tron": r"^T[a-zA-Z0-9]{33}$",
+    "ripple": r"^r[0-9a-zA-Z]{24,34}$",
+}
+
+BLOCKCHAIN_EXPLORERS = {
+    "bitcoin": "https://blockchair.com/bitcoin/address/{}",
+    "ethereum": "https://etherscan.io/address/{}",
+    "solana": "https://solscan.io/account/{}",
+    "litecoin": "https://blockchair.com/litecoin/address/{}",
+    "tron": "https://tronscan.org/#/address/{}",
+}
+
+@api_router.post("/tools/crypto-check")
+async def crypto_address_check(data: CryptoAddressRequest, user=Depends(get_current_user)):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    api_key = os.environ.get("EMERGENT_LLM_KEY")
+    
+    address = data.address.strip()
+    detected_chain = None
+    
+    # Auto-detect chain
+    for chain, pattern in CRYPTO_PATTERNS.items():
+        if re.match(pattern, address):
+            detected_chain = chain
+            break
+    
+    if data.chain != "auto" and data.chain:
+        detected_chain = data.chain.lower()
+    
+    result = {
+        "address": address,
+        "chain": detected_chain or "unknown",
+        "valid_format": detected_chain is not None,
+        "explorer_url": BLOCKCHAIN_EXPLORERS.get(detected_chain, "").format(address) if detected_chain else None,
+        "risk_assessment": {},
+        "ai_analysis": None
+    }
+    
+    # Fetch blockchain data if valid
+    if detected_chain and detected_chain in ["ethereum", "bitcoin"]:
+        try:
+            if detected_chain == "ethereum":
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+                    # Use public Etherscan API (limited)
+                    async with session.get(f"https://api.etherscan.io/api?module=account&action=balance&address={address}&tag=latest") as resp:
+                        if resp.status == 200:
+                            data_resp = await resp.json()
+                            if data_resp.get("status") == "1":
+                                balance_wei = int(data_resp.get("result", 0))
+                                result["balance"] = balance_wei / 1e18
+                                result["balance_formatted"] = f"{result['balance']:.6f} ETH"
+                    # Get transaction count
+                    async with session.get(f"https://api.etherscan.io/api?module=account&action=txlist&address={address}&startblock=0&endblock=99999999&page=1&offset=10&sort=desc") as resp:
+                        if resp.status == 200:
+                            tx_data = await resp.json()
+                            if tx_data.get("status") == "1":
+                                result["recent_transactions"] = len(tx_data.get("result", []))
+                                result["has_activity"] = result["recent_transactions"] > 0
+        except Exception as e:
+            result["blockchain_error"] = str(e)
+    
+    # AI Risk Analysis
+    if api_key and detected_chain:
+        try:
+            chat = LlmChat(
+                api_key=api_key,
+                session_id=f"crypto-{uuid.uuid4()}",
+                system_message="""You are a cryptocurrency security expert. Analyze the given address and respond ONLY with valid JSON:
+{
+    "risk_level": "low|medium|high|critical",
+    "risk_score": <0-100>,
+    "red_flags": ["flag1", "flag2"],
+    "green_flags": ["flag1", "flag2"],
+    "wallet_type_guess": "personal|exchange|contract|mixer|unknown",
+    "recommendations": ["rec1", "rec2"],
+    "summary": "brief analysis"
+}"""
+            ).with_model("openai", "gpt-5.2")
+            
+            context = f"Chain: {detected_chain}, Address: {address}"
+            if result.get("balance"):
+                context += f", Balance: {result.get('balance_formatted')}"
+            if result.get("recent_transactions"):
+                context += f", Recent TX: {result.get('recent_transactions')}"
+            
+            message = UserMessage(text=f"Analyze this crypto address for risks:\n{context}")
+            response = await chat.send_message(message)
+            
+            json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response, re.DOTALL)
+            if json_match:
+                result["ai_analysis"] = json.loads(json_match.group())
+        except Exception as e:
+            result["ai_error"] = str(e)
+    
+    scan_id = str(uuid.uuid4())
+    scan = {
+        "id": scan_id, "user_id": user["id"], "type": "crypto_check",
+        "input": {"address": address, "chain": detected_chain},
+        "results": result, "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.scans.insert_one(scan)
+    await db.users.update_one({"id": user["id"]}, {"$inc": {"scans_count": 1}})
+    return {"scan_id": scan_id, "results": result}
+
+# --- Social Media Authenticity Checker ---
+@api_router.post("/tools/social-authenticity")
+async def social_authenticity_check(data: SocialAuthenticityRequest, user=Depends(get_current_user)):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    api_key = os.environ.get("EMERGENT_LLM_KEY")
+    
+    profile_url = data.profile_url.strip()
+    platform = data.platform
+    
+    # Auto-detect platform
+    if platform == "auto":
+        if "twitter.com" in profile_url or "x.com" in profile_url:
+            platform = "twitter"
+        elif "instagram.com" in profile_url:
+            platform = "instagram"
+        elif "tiktok.com" in profile_url:
+            platform = "tiktok"
+        elif "youtube.com" in profile_url:
+            platform = "youtube"
+        elif "linkedin.com" in profile_url:
+            platform = "linkedin"
+        elif "facebook.com" in profile_url:
+            platform = "facebook"
+        else:
+            platform = "unknown"
+    
+    result = {
+        "profile_url": profile_url,
+        "platform": platform,
+        "accessible": False,
+        "metrics": {},
+        "authenticity_score": 0,
+        "bot_indicators": [],
+        "genuine_indicators": [],
+        "ai_analysis": None
+    }
+    
+    # Try to fetch profile data
+    try:
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), headers=headers) as session:
+            async with session.get(profile_url, ssl=False) as resp:
+                result["accessible"] = resp.status == 200
+                if resp.status == 200:
+                    body = await resp.text()
+                    result["page_length"] = len(body)
+                    
+                    # Extract basic metrics from page content
+                    follower_patterns = [
+                        r'(\d+(?:,\d+)*(?:\.\d+)?[KMB]?)\s*(?:followers|Followers)',
+                        r'followers["\s:]+(\d+(?:,\d+)*)',
+                    ]
+                    for pattern in follower_patterns:
+                        match = re.search(pattern, body, re.IGNORECASE)
+                        if match:
+                            result["metrics"]["followers_text"] = match.group(1)
+                            break
+    except Exception as e:
+        result["fetch_error"] = str(e)
+    
+    # AI Authenticity Analysis
+    if api_key:
+        try:
+            chat = LlmChat(
+                api_key=api_key,
+                session_id=f"authenticity-{uuid.uuid4()}",
+                system_message="""You are a social media authenticity expert specializing in detecting fake accounts and bot followers. Analyze the profile and respond ONLY with valid JSON:
+{
+    "authenticity_score": <0-100>,
+    "bot_likelihood": <0-100>,
+    "fake_follower_estimate": "<percentage estimate>",
+    "bot_indicators": ["indicator1", "indicator2"],
+    "genuine_indicators": ["indicator1", "indicator2"],
+    "engagement_quality": "poor|low|moderate|good|excellent",
+    "account_age_estimate": "new|young|established|veteran",
+    "red_flags": ["flag1", "flag2"],
+    "recommendations": ["rec1", "rec2"],
+    "verdict": "likely_authentic|suspicious|likely_fake",
+    "summary": "brief analysis"
+}"""
+            ).with_model("openai", "gpt-5.2")
+            
+            message = UserMessage(text=f"Analyze this social media profile for authenticity and bot followers:\nPlatform: {platform}\nURL: {profile_url}\nAccessible: {result['accessible']}\nMetrics found: {result.get('metrics', {})}")
+            response = await chat.send_message(message)
+            
+            json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response, re.DOTALL)
+            if json_match:
+                ai_result = json.loads(json_match.group())
+                result["ai_analysis"] = ai_result
+                result["authenticity_score"] = ai_result.get("authenticity_score", 50)
+                result["bot_indicators"] = ai_result.get("bot_indicators", [])
+                result["genuine_indicators"] = ai_result.get("genuine_indicators", [])
+        except Exception as e:
+            result["ai_error"] = str(e)
+    
+    scan_id = str(uuid.uuid4())
+    scan = {
+        "id": scan_id, "user_id": user["id"], "type": "social_authenticity",
+        "input": {"profile_url": profile_url, "platform": platform},
+        "results": result, "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.scans.insert_one(scan)
+    await db.users.update_one({"id": user["id"]}, {"$inc": {"scans_count": 1}})
+    return {"scan_id": scan_id, "results": result}
+
+# --- Commerce Price Checker ---
+@api_router.post("/tools/price-check")
+async def price_check(data: PriceCheckRequest, user=Depends(get_current_user)):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    api_key = os.environ.get("EMERGENT_LLM_KEY")
+    
+    product_name = data.product_name.strip()
+    category = data.category
+    
+    result = {
+        "product": product_name,
+        "category": category,
+        "price_data": [],
+        "price_range": {},
+        "best_deal": None,
+        "market_analysis": None
+    }
+    
+    # Search multiple platforms for price data
+    platforms_to_check = [
+        {"name": "Amazon", "search_url": f"https://www.amazon.com/s?k={product_name.replace(' ', '+')}", "domain": "amazon.com"},
+        {"name": "eBay", "search_url": f"https://www.ebay.com/sch/i.html?_nkw={product_name.replace(' ', '+')}", "domain": "ebay.com"},
+        {"name": "Walmart", "search_url": f"https://www.walmart.com/search?q={product_name.replace(' ', '+')}", "domain": "walmart.com"},
+        {"name": "AliExpress", "search_url": f"https://www.aliexpress.com/wholesale?SearchText={product_name.replace(' ', '+')}", "domain": "aliexpress.com"},
+    ]
+    
+    async def check_platform(platform):
+        try:
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10), headers=headers) as session:
+                async with session.get(platform["search_url"], ssl=False) as resp:
+                    if resp.status == 200:
+                        body = await resp.text()
+                        # Extract prices from HTML
+                        price_patterns = [
+                            r'\$(\d+(?:,\d+)?(?:\.\d{2})?)',
+                            r'(\d+(?:,\d+)?(?:\.\d{2})?)\s*USD',
+                        ]
+                        prices = []
+                        for pattern in price_patterns:
+                            matches = re.findall(pattern, body)
+                            for m in matches[:5]:
+                                try:
+                                    price = float(m.replace(',', ''))
+                                    if 0.01 < price < 100000:  # Reasonable price range
+                                        prices.append(price)
+                                except:
+                                    pass
+                        
+                        if prices:
+                            return {
+                                "platform": platform["name"],
+                                "search_url": platform["search_url"],
+                                "min_price": min(prices),
+                                "max_price": max(prices),
+                                "avg_price": sum(prices) / len(prices),
+                                "sample_count": len(prices),
+                                "accessible": True
+                            }
+                        return {"platform": platform["name"], "search_url": platform["search_url"], "accessible": True, "no_prices_found": True}
+        except Exception as e:
+            return {"platform": platform["name"], "search_url": platform["search_url"], "accessible": False, "error": str(e)}
+    
+    tasks = [check_platform(p) for p in platforms_to_check]
+    price_results = await asyncio.gather(*tasks)
+    result["price_data"] = [p for p in price_results if p]
+    
+    # Calculate overall price range
+    all_prices = []
+    for p in result["price_data"]:
+        if p.get("min_price"):
+            all_prices.append(p["min_price"])
+        if p.get("max_price"):
+            all_prices.append(p["max_price"])
+    
+    if all_prices:
+        result["price_range"] = {
+            "min": min(all_prices),
+            "max": max(all_prices),
+            "avg": sum(all_prices) / len(all_prices)
+        }
+        
+        # Find best deal
+        best = min((p for p in result["price_data"] if p.get("min_price")), key=lambda x: x["min_price"], default=None)
+        if best:
+            result["best_deal"] = {"platform": best["platform"], "price": best["min_price"], "url": best["search_url"]}
+    
+    # AI Market Analysis
+    if api_key:
+        try:
+            chat = LlmChat(
+                api_key=api_key,
+                session_id=f"price-{uuid.uuid4()}",
+                system_message="""You are an e-commerce pricing expert. Analyze the product and price data, then respond ONLY with valid JSON:
+{
+    "fair_price_estimate": "<price range>",
+    "market_trend": "rising|stable|falling",
+    "buy_recommendation": "buy_now|wait|avoid",
+    "price_insights": ["insight1", "insight2"],
+    "negotiation_tips": ["tip1", "tip2"],
+    "alternatives_to_consider": ["alt1", "alt2"],
+    "best_time_to_buy": "suggestion",
+    "summary": "brief market analysis"
+}"""
+            ).with_model("openai", "gpt-5.2")
+            
+            context = f"Product: {product_name}\nCategory: {category or 'General'}\nPrice Range Found: ${result['price_range'].get('min', 'N/A')} - ${result['price_range'].get('max', 'N/A')}\nPlatforms checked: {len(result['price_data'])}"
+            message = UserMessage(text=f"Provide market analysis for this product:\n{context}")
+            response = await chat.send_message(message)
+            
+            json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response, re.DOTALL)
+            if json_match:
+                result["market_analysis"] = json.loads(json_match.group())
+        except Exception as e:
+            result["ai_error"] = str(e)
+    
+    scan_id = str(uuid.uuid4())
+    scan = {
+        "id": scan_id, "user_id": user["id"], "type": "price_check",
+        "input": {"product": product_name, "category": category},
+        "results": result, "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.scans.insert_one(scan)
+    await db.users.update_one({"id": user["id"]}, {"$inc": {"scans_count": 1}})
+    return {"scan_id": scan_id, "results": result}
+
+# --- Supplier Directory Scanner ---
+SUPPLIER_DIRECTORIES = {
+    "alibaba": {"name": "Alibaba", "url": "https://www.alibaba.com/trade/search?SearchText={}", "trust_base": 70},
+    "dhgate": {"name": "DHgate", "url": "https://www.dhgate.com/wholesale/search.do?searchkey={}", "trust_base": 60},
+    "made_in_china": {"name": "Made-in-China", "url": "https://www.made-in-china.com/products-search/hot-china-products/{}.html", "trust_base": 65},
+    "global_sources": {"name": "Global Sources", "url": "https://www.globalsources.com/searchList/products?keyWord={}", "trust_base": 75},
+    "thomasnet": {"name": "ThomasNet", "url": "https://www.thomasnet.com/nsearch.html?cov=NA&what={}", "trust_base": 85},
+}
+
+@api_router.post("/tools/supplier-directory")
+async def supplier_directory_scan(data: SupplierDirectoryRequest, user=Depends(get_current_user)):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    api_key = os.environ.get("EMERGENT_LLM_KEY")
+    
+    supplier_name = data.supplier_name.strip()
+    target_platform = data.platform
+    
+    result = {
+        "supplier": supplier_name,
+        "directories_checked": [],
+        "found_on": [],
+        "trust_analysis": {},
+        "verification_tips": [],
+        "ai_assessment": None
+    }
+    
+    async def check_directory(key, directory):
+        search_url = directory["url"].format(supplier_name.replace(' ', '+'))
+        try:
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12), headers=headers) as session:
+                async with session.get(search_url, ssl=False, allow_redirects=True) as resp:
+                    found = False
+                    details = {}
+                    if resp.status == 200:
+                        body = (await resp.text()).lower()
+                        # Check if supplier name appears in results
+                        if supplier_name.lower() in body:
+                            found = True
+                            # Look for verification badges
+                            if any(term in body for term in ["verified", "gold supplier", "assessed", "audited"]):
+                                details["verified_badge"] = True
+                            if any(term in body for term in ["years", "since", "established"]):
+                                details["established"] = True
+                    
+                    return {
+                        "directory": directory["name"],
+                        "search_url": search_url,
+                        "found": found,
+                        "accessible": resp.status == 200,
+                        "trust_base": directory["trust_base"],
+                        "details": details
+                    }
+        except Exception as e:
+            return {
+                "directory": directory["name"],
+                "search_url": search_url,
+                "found": False,
+                "accessible": False,
+                "error": str(e)
+            }
+    
+    directories_to_check = SUPPLIER_DIRECTORIES
+    if target_platform and target_platform.lower() in SUPPLIER_DIRECTORIES:
+        directories_to_check = {target_platform.lower(): SUPPLIER_DIRECTORIES[target_platform.lower()]}
+    
+    tasks = [check_directory(k, v) for k, v in directories_to_check.items()]
+    directory_results = await asyncio.gather(*tasks)
+    
+    result["directories_checked"] = directory_results
+    result["found_on"] = [d for d in directory_results if d.get("found")]
+    
+    # Calculate trust score
+    if result["found_on"]:
+        trust_scores = [d.get("trust_base", 50) for d in result["found_on"]]
+        result["trust_analysis"] = {
+            "presence_score": min(100, len(result["found_on"]) * 20),
+            "avg_platform_trust": sum(trust_scores) / len(trust_scores),
+            "verified_on": sum(1 for d in result["found_on"] if d.get("details", {}).get("verified_badge")),
+            "overall_trust": min(100, (sum(trust_scores) / len(trust_scores)) + (len(result["found_on"]) * 5))
+        }
+    
+    # AI Assessment
+    if api_key:
+        try:
+            chat = LlmChat(
+                api_key=api_key,
+                session_id=f"supplier-{uuid.uuid4()}",
+                system_message="""You are a B2B supplier verification expert. Analyze the supplier data and respond ONLY with valid JSON:
+{
+    "legitimacy_score": <0-100>,
+    "risk_level": "low|medium|high|critical",
+    "red_flags": ["flag1", "flag2"],
+    "positive_signals": ["signal1", "signal2"],
+    "verification_steps": ["step1", "step2"],
+    "communication_tips": ["tip1", "tip2"],
+    "payment_recommendations": ["rec1", "rec2"],
+    "verdict": "recommended|proceed_with_caution|avoid",
+    "summary": "brief assessment"
+}"""
+            ).with_model("openai", "gpt-5.2")
+            
+            context = f"Supplier: {supplier_name}\nFound on {len(result['found_on'])} directories\nDirectories: {[d['directory'] for d in result['found_on']]}\nVerified badges: {result.get('trust_analysis', {}).get('verified_on', 0)}"
+            message = UserMessage(text=f"Assess this supplier's legitimacy:\n{context}")
+            response = await chat.send_message(message)
+            
+            json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response, re.DOTALL)
+            if json_match:
+                result["ai_assessment"] = json.loads(json_match.group())
+        except Exception as e:
+            result["ai_error"] = str(e)
+    
+    scan_id = str(uuid.uuid4())
+    scan = {
+        "id": scan_id, "user_id": user["id"], "type": "supplier_directory",
+        "input": {"supplier": supplier_name, "platform": target_platform},
+        "results": result, "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.scans.insert_one(scan)
+    await db.users.update_one({"id": user["id"]}, {"$inc": {"scans_count": 1}})
+    return {"scan_id": scan_id, "results": result}
+
+# --- Dark Web Dashboard Tools ---
+# Known scam databases and suspicious patterns
+KNOWN_SCAM_DOMAINS = {
+    "phishing": ["secure-login-", "account-verify-", "paypal-secure", "amazon-verify", "bank-security"],
+    "crypto_scam": ["bitcoin-doubler", "eth-giveaway", "crypto-airdrop", "wallet-recovery"],
+    "fake_shop": ["cheap-luxury", "replica-", "discount-brand", "outlet-store"],
+    "malware": ["free-download", "crack-", "keygen-", "warez"],
+}
+
+CLEARWEB_SUSPICIOUS_FORUMS = [
+    {"name": "Nulled.to", "type": "hacking_forum", "risk": "high", "known_for": "Account dumps, cracking tools"},
+    {"name": "Cracked.io", "type": "cracking_forum", "risk": "high", "known_for": "Credential stuffing, account sales"},
+    {"name": "RaidForums (successor sites)", "type": "data_breach", "risk": "critical", "known_for": "Data leaks, PII sales"},
+    {"name": "Hackforums", "type": "hacking_community", "risk": "high", "known_for": "Malware, botnets, tutorials"},
+    {"name": "OGUsers", "type": "account_trading", "risk": "high", "known_for": "Social media account theft"},
+    {"name": "Telegram Channels", "type": "various", "risk": "medium-high", "known_for": "Carding, fraud services"},
+    {"name": "Discord Servers", "type": "various", "risk": "medium", "known_for": "Account sales, boosting"},
+]
+
+DARK_WEB_TIPS = [
+    {"category": "Email Security", "tip": "Use HaveIBeenPwned.com to check if your email was in data breaches", "priority": "high"},
+    {"category": "Password Safety", "tip": "Never reuse passwords. Use a password manager with 16+ character random passwords", "priority": "critical"},
+    {"category": "Crypto Scams", "tip": "No legitimate entity will ask you to send crypto to 'verify' or 'double' your funds", "priority": "critical"},
+    {"category": "Phishing", "tip": "Always check the URL bar. Scammers use lookalike domains (paypa1.com vs paypal.com)", "priority": "high"},
+    {"category": "Data Breaches", "tip": "Enable 2FA on all accounts. SMS 2FA is better than nothing, but authenticator apps are safer", "priority": "high"},
+    {"category": "Identity Theft", "tip": "Freeze your credit reports at all 3 bureaus. It's free and prevents unauthorized accounts", "priority": "medium"},
+    {"category": "Social Engineering", "tip": "Be suspicious of urgent requests. Scammers create artificial time pressure", "priority": "high"},
+    {"category": "Marketplace Safety", "tip": "Use escrow services for high-value transactions. Never pay via gift cards or wire transfers", "priority": "high"},
+]
+
+RECENT_BREACH_DATA = [
+    {"date": "2025-01", "entity": "Major Tech Company", "records": "500M+", "data_exposed": "emails, hashed passwords"},
+    {"date": "2025-02", "entity": "Healthcare Provider", "records": "10M", "data_exposed": "SSN, medical records"},
+    {"date": "2024-12", "entity": "E-commerce Platform", "records": "200M", "data_exposed": "names, addresses, partial cards"},
+    {"date": "2024-11", "entity": "Social Media App", "records": "1B+", "data_exposed": "phone numbers, profile data"},
+]
+
+@api_router.post("/tools/darkweb-check")
+async def darkweb_check(data: DarkWebCheckRequest, user=Depends(get_current_user)):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    api_key = os.environ.get("EMERGENT_LLM_KEY")
+    
+    query = data.query.strip()
+    check_type = data.check_type
+    
+    result = {
+        "query": query,
+        "check_type": check_type,
+        "threat_level": "unknown",
+        "threat_score": 0,
+        "findings": [],
+        "scam_indicators": [],
+        "legitimate_indicators": [],
+        "recommendations": [],
+        "related_threats": [],
+        "ai_analysis": None
+    }
+    
+    # URL Check
+    if check_type == "url":
+        parsed = urlparse(query if query.startswith("http") else f"https://{query}")
+        domain = parsed.netloc or parsed.path.split("/")[0]
+        
+        # Check against known scam patterns
+        for scam_type, patterns in KNOWN_SCAM_DOMAINS.items():
+            for pattern in patterns:
+                if pattern in domain.lower():
+                    result["scam_indicators"].append(f"Domain matches known {scam_type} pattern: {pattern}")
+                    result["threat_score"] += 25
+        
+        # Check for suspicious TLDs
+        suspicious_tlds = [".xyz", ".top", ".pw", ".cc", ".tk", ".ml", ".ga", ".cf", ".gq"]
+        if any(domain.endswith(tld) for tld in suspicious_tlds):
+            result["scam_indicators"].append(f"Uses high-risk TLD commonly associated with scams")
+            result["threat_score"] += 15
+        
+        # Check domain age and SSL
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+                async with session.get(f"https://{domain}", ssl=False) as resp:
+                    result["site_accessible"] = resp.status == 200
+                    if resp.status == 200:
+                        result["legitimate_indicators"].append("Site is accessible")
+        except:
+            result["site_accessible"] = False
+            result["scam_indicators"].append("Site is not accessible or blocking requests")
+            result["threat_score"] += 10
+        
+        # SSL check
+        try:
+            ctx = ssl.create_default_context()
+            with ctx.wrap_socket(socket.socket(), server_hostname=domain) as s:
+                s.settimeout(5)
+                s.connect((domain, 443))
+                result["has_ssl"] = True
+                result["legitimate_indicators"].append("Has valid SSL certificate")
+        except:
+            result["has_ssl"] = False
+            result["scam_indicators"].append("No valid SSL certificate")
+            result["threat_score"] += 20
+    
+    # Email Check
+    elif check_type == "email":
+        email_domain = query.split("@")[-1] if "@" in query else query
+        
+        # Check for disposable email domains
+        disposable_indicators = ["tempmail", "throwaway", "guerrilla", "10minute", "mailinator"]
+        if any(ind in email_domain.lower() for ind in disposable_indicators):
+            result["scam_indicators"].append("Uses disposable email service")
+            result["threat_score"] += 30
+        
+        result["findings"].append({
+            "type": "email_analysis",
+            "domain": email_domain,
+            "recommendation": "Check HaveIBeenPwned.com for breach status"
+        })
+    
+    # Username Check
+    elif check_type == "username":
+        result["findings"].append({
+            "type": "username_search",
+            "note": "Username may be exposed in credential dumps",
+            "recommendation": "Search for this username on breach databases"
+        })
+    
+    # Domain Check
+    elif check_type == "domain":
+        domain = query.replace("http://", "").replace("https://", "").split("/")[0]
+        
+        # Check if domain is associated with known bad actors
+        for forum in CLEARWEB_SUSPICIOUS_FORUMS:
+            if forum["name"].lower().replace(" ", "") in domain.lower().replace(" ", ""):
+                result["scam_indicators"].append(f"Domain associated with {forum['name']} - {forum['known_for']}")
+                result["threat_score"] += 40
+    
+    # Calculate threat level
+    if result["threat_score"] >= 70:
+        result["threat_level"] = "critical"
+    elif result["threat_score"] >= 50:
+        result["threat_level"] = "high"
+    elif result["threat_score"] >= 25:
+        result["threat_level"] = "medium"
+    else:
+        result["threat_level"] = "low"
+    
+    # Add related threats info
+    result["related_threats"] = CLEARWEB_SUSPICIOUS_FORUMS[:3]
+    
+    # AI Deep Analysis
+    if api_key:
+        try:
+            chat = LlmChat(
+                api_key=api_key,
+                session_id=f"darkweb-{uuid.uuid4()}",
+                system_message="""You are a cybersecurity and dark web intelligence expert. Analyze the query for potential threats and respond ONLY with valid JSON:
+{
+    "threat_assessment": "safe|suspicious|dangerous|critical",
+    "confidence": <0-100>,
+    "threat_categories": ["category1", "category2"],
+    "known_associations": ["association1", "association2"],
+    "historical_incidents": ["incident1", "incident2"],
+    "protection_steps": ["step1", "step2", "step3"],
+    "monitoring_recommendations": ["rec1", "rec2"],
+    "resources_to_check": ["resource1", "resource2"],
+    "summary": "detailed threat analysis"
+}"""
+            ).with_model("openai", "gpt-5.2")
+            
+            context = f"Query: {query}\nType: {check_type}\nInitial threat score: {result['threat_score']}\nScam indicators found: {result['scam_indicators']}\nLegitimate indicators: {result['legitimate_indicators']}"
+            message = UserMessage(text=f"Perform deep threat analysis on this {check_type}:\n{context}")
+            response = await chat.send_message(message)
+            
+            json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response, re.DOTALL)
+            if json_match:
+                result["ai_analysis"] = json.loads(json_match.group())
+        except Exception as e:
+            result["ai_error"] = str(e)
+    
+    scan_id = str(uuid.uuid4())
+    scan = {
+        "id": scan_id, "user_id": user["id"], "type": "darkweb_check",
+        "input": {"query": query, "check_type": check_type},
+        "results": result, "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.scans.insert_one(scan)
+    await db.users.update_one({"id": user["id"]}, {"$inc": {"scans_count": 1}})
+    return {"scan_id": scan_id, "results": result}
+
+# --- Dark Web Dashboard Data Endpoints ---
+@api_router.get("/darkweb/tips")
+async def get_darkweb_tips(user=Depends(get_current_user)):
+    return {"tips": DARK_WEB_TIPS, "total": len(DARK_WEB_TIPS)}
+
+@api_router.get("/darkweb/recent-breaches")
+async def get_recent_breaches(user=Depends(get_current_user)):
+    return {"breaches": RECENT_BREACH_DATA, "total": len(RECENT_BREACH_DATA)}
+
+@api_router.get("/darkweb/suspicious-forums")
+async def get_suspicious_forums(user=Depends(get_current_user)):
+    return {"forums": CLEARWEB_SUSPICIOUS_FORUMS, "total": len(CLEARWEB_SUSPICIOUS_FORUMS)}
+
+@api_router.get("/darkweb/stats")
+async def get_darkweb_stats(user=Depends(get_current_user)):
+    # Get user's darkweb scan stats
+    darkweb_scans = await db.scans.count_documents({"user_id": user["id"], "type": "darkweb_check"})
+    
+    # Calculate threat distribution from user's scans
+    pipeline = [
+        {"$match": {"user_id": user["id"], "type": "darkweb_check"}},
+        {"$group": {"_id": "$results.threat_level", "count": {"$sum": 1}}}
+    ]
+    threat_dist = {}
+    async for doc in db.scans.aggregate(pipeline):
+        if doc["_id"]:
+            threat_dist[doc["_id"]] = doc["count"]
+    
+    return {
+        "total_scans": darkweb_scans,
+        "threat_distribution": threat_dist,
+        "tips_count": len(DARK_WEB_TIPS),
+        "known_forums": len(CLEARWEB_SUSPICIOUS_FORUMS),
+        "recent_breaches": len(RECENT_BREACH_DATA)
+    }
+
 app.include_router(api_router)
 app.add_middleware(
     CORSMiddleware,
