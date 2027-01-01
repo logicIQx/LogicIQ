@@ -1,7 +1,8 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
+import { getBackendUrl } from '../lib/backendUrl';
 
-const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+const API = `${getBackendUrl()}/api`;
 const AuthContext = createContext(null);
 
 export const useAuth = () => {
@@ -39,7 +40,9 @@ export const AuthProvider = ({ children }) => {
         headers: { Authorization: `Bearer ${token}` }
       });
       setUser(res.data);
-    } catch {}
+    } catch {
+      // Keep the current session if a background refresh fails.
+    }
   }, [token]);
 
   const login = async (email, password) => {

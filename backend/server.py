@@ -1,35 +1,67 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Query
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from fastapi.responses import StreamingResponse
-from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
+import asyncio
+import html
+import io
+import json
 import logging
-import uuid
-import jwt
-import bcrypt
+import os
+import re
 import socket
 import ssl
-import asyncio
-import aiohttp
-import re
-import json
-import io
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List, Optional, Dict, Any
-from datetime import datetime, timezone, timedelta
+from typing import List, Optional
 from urllib.parse import urlparse
+
+import aiohttp
+import bcrypt
+import jwt
+from dotenv import load_dotenv
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel
+from starlette.middleware.cors import CORSMiddleware
+
+from logic import (
+    MIN_PASSWORD_LENGTH,
+    api_key_preview,
+    assert_public_hostname,
+    assert_public_http_url,
+    crypto_explorer_url,
+    detect_crypto_chain,
+    detect_social_platform,
+    email_risk_from_score,
+    hash_api_key,
+    is_disposable_email,
+    is_free_email_provider,
+    is_valid_email,
+    normalize_domain,
+    normalize_email,
+    threat_level_from_score,
+)
+
+
+def load_llm_client():
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    return LlmChat, UserMessage
+
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+mongo_url = os.environ.get('MONGO_URL')
+db_name = os.environ.get('DB_NAME')
+if not mongo_url or not db_name:
+    raise RuntimeError("MONGO_URL and DB_NAME must be set. Copy backend/.env.example to backend/.env.")
 
-JWT_SECRET = os.environ.get('JWT_SECRET', str(uuid.uuid4()))
+client = AsyncIOMotorClient(mongo_url)
+db = client[db_name]
+
+JWT_SECRET = os.environ.get('JWT_SECRET', '')
+if len(JWT_SECRET) < 16:
+    raise RuntimeError("JWT_SECRET must be set to a string of at least 16 characters.")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRATION_HOURS = 24
 
@@ -162,19 +194,33 @@ def create_token(user_id: str) -> str:
 def generate_api_key() -> str:
     return f"liq_{uuid.uuid4().hex}"
 
+def require_public_hostname(value: str) -> str:
+    host = normalize_domain(value)
+    try:
+        assert_public_hostname(host)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return host
+
+def require_public_url(value: str) -> str:
+    try:
+        return assert_public_http_url(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     token = credentials.credentials
     
     # Check if it's an API key
     if token.startswith("liq_"):
-        api_key = await db.api_keys.find_one({"key": token, "active": True}, {"_id": 0})
+        api_key = await db.api_keys.find_one({"key_hash": hash_api_key(token), "active": True}, {"_id": 0})
         if not api_key:
             raise HTTPException(status_code=401, detail="Invalid API key")
         user = await db.users.find_one({"id": api_key["user_id"]}, {"_id": 0})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
         # Update last used
-        await db.api_keys.update_one({"key": token}, {"$set": {"last_used": datetime.now(timezone.utc).isoformat()}})
+        await db.api_keys.update_one({"id": api_key["id"]}, {"$set": {"last_used": datetime.now(timezone.utc).isoformat()}})
         return user
     
     # Otherwise treat as JWT
@@ -231,16 +277,28 @@ async def check_usage_limit(user: dict, increment: bool = True) -> dict:
     }
 
 # --- Auth Endpoints ---
+@api_router.get("/health")
+async def health():
+    return {"status": "ok"}
+
 @api_router.post("/auth/register")
 async def register(data: UserRegister):
-    existing = await db.users.find_one({"email": data.email})
+    email = normalize_email(data.email)
+    name = (data.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is required")
+    if not is_valid_email(email):
+        raise HTTPException(status_code=400, detail="Invalid email address")
+    if len(data.password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    existing = await db.users.find_one({"email": email})
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
     user_id = str(uuid.uuid4())
     user = {
         "id": user_id,
-        "name": data.name,
-        "email": data.email,
+        "name": name,
+        "email": email,
         "password": hash_password(data.password),
         "created_at": datetime.now(timezone.utc).isoformat(),
         "scans_count": 0,
@@ -254,8 +312,8 @@ async def register(data: UserRegister):
         "token": token, 
         "user": {
             "id": user_id, 
-            "name": data.name, 
-            "email": data.email,
+            "name": name, 
+            "email": email,
             "tier": "free",
             "tier_info": tier
         }
@@ -263,7 +321,7 @@ async def register(data: UserRegister):
 
 @api_router.post("/auth/login")
 async def login(data: UserLogin):
-    user = await db.users.find_one({"email": data.email}, {"_id": 0})
+    user = await db.users.find_one({"email": normalize_email(data.email)}, {"_id": 0})
     if not user or not verify_password(data.password, user["password"]):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     token = create_token(user["id"])
@@ -297,6 +355,7 @@ async def get_me(user=Depends(get_current_user)):
         "name": user["name"], 
         "email": user["email"], 
         "scans_count": user.get("scans_count", 0),
+        "created_at": user.get("created_at", ""),
         "tier": user.get("tier", "free"),
         "tier_info": tier,
         "usage": {
@@ -316,12 +375,20 @@ async def complete_onboarding(user=Depends(get_current_user)):
 # --- Domain Check ---
 @api_router.post("/tools/domain-check")
 async def domain_check(data: DomainCheckRequest, user=Depends(get_current_user)):
+    await check_usage_limit(user)
     results = []
-    for domain in data.domains[:20]:
-        domain = domain.strip().lower().replace("https://", "").replace("http://", "").split("/")[0]
+    for raw_domain in data.domains[:20]:
+        domain = normalize_domain(raw_domain)
         if not domain:
             continue
         result = {"domain": domain, "status": "unknown", "dns": False, "ssl": False, "http": False, "details": {}}
+        try:
+            assert_public_hostname(domain)
+        except ValueError as exc:
+            result["status"] = "blocked"
+            result["details"]["error"] = str(exc)
+            results.append(result)
+            continue
         try:
             ip = socket.gethostbyname(domain)
             result["dns"] = True
@@ -345,7 +412,7 @@ async def domain_check(data: DomainCheckRequest, user=Depends(get_current_user))
             result["details"]["ssl_note"] = "SSL check failed or no SSL"
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
-                async with session.get(f"https://{domain}", ssl=False) as resp:
+                async with session.get(f"https://{domain}") as resp:
                     result["http"] = True
                     result["details"]["http_status"] = resp.status
                     result["details"]["server"] = resp.headers.get("Server", "Unknown")
@@ -370,18 +437,16 @@ async def domain_check(data: DomainCheckRequest, user=Depends(get_current_user))
     return {"scan_id": scan_id, "results": results}
 
 # --- Email Verification ---
-DISPOSABLE_DOMAINS = {"tempmail.com", "throwaway.email", "guerrillamail.com", "mailinator.com", "yopmail.com", "sharklasers.com", "dispostable.com", "trashmail.com", "10minutemail.com", "guerrillamailblock.com"}
-
 @api_router.post("/tools/email-verify")
 async def email_verify(data: EmailVerifyRequest, user=Depends(get_current_user)):
+    await check_usage_limit(user)
     results = []
-    for email in data.emails[:50]:
-        email = email.strip().lower()
+    for raw_email in data.emails[:50]:
+        email = normalize_email(raw_email)
         if not email:
             continue
         result = {"email": email, "valid_format": False, "mx_records": False, "disposable": False, "free_provider": False, "score": 0, "risk": "unknown"}
-        pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-        if re.match(pattern, email):
+        if is_valid_email(email):
             result["valid_format"] = True
             result["score"] += 30
         else:
@@ -389,7 +454,7 @@ async def email_verify(data: EmailVerifyRequest, user=Depends(get_current_user))
             results.append(result)
             continue
         domain = email.split("@")[1]
-        if domain in DISPOSABLE_DOMAINS:
+        if is_disposable_email(email):
             result["disposable"] = True
             result["risk"] = "high"
             result["score"] = 15
@@ -408,14 +473,8 @@ async def email_verify(data: EmailVerifyRequest, user=Depends(get_current_user))
             result["score"] += 20
         except Exception:
             pass
-        free_providers = {"gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "aol.com", "icloud.com", "mail.com", "protonmail.com", "zoho.com"}
-        result["free_provider"] = domain in free_providers
-        if result["score"] >= 80:
-            result["risk"] = "low"
-        elif result["score"] >= 50:
-            result["risk"] = "medium"
-        else:
-            result["risk"] = "high"
+        result["free_provider"] = is_free_email_provider(email)
+        result["risk"] = email_risk_from_score(result["score"])
         results.append(result)
 
     scan_id = str(uuid.uuid4())
@@ -431,10 +490,16 @@ async def email_verify(data: EmailVerifyRequest, user=Depends(get_current_user))
 # --- Plagiarism Checker (GPT-5.2) ---
 @api_router.post("/tools/plagiarism-check")
 async def plagiarism_check(data: PlagiarismCheckRequest, user=Depends(get_current_user)):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    await check_usage_limit(user)
     api_key = os.environ.get("EMERGENT_LLM_KEY")
+    LlmChat = UserMessage = None
+    if api_key:
+        try:
+            LlmChat, UserMessage = load_llm_client()
+        except ImportError:
+            api_key = None
     if not api_key:
-        raise HTTPException(status_code=500, detail="AI service not configured")
+        raise HTTPException(status_code=503, detail="AI service not configured")
 
     chat = LlmChat(
         api_key=api_key,
@@ -490,7 +555,10 @@ SOCIAL_PLATFORMS = {
 
 @api_router.post("/tools/social-scan")
 async def social_scan(data: SocialScanRequest, user=Depends(get_current_user)):
+    await check_usage_limit(user)
     username = data.username.strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username):
+        raise HTTPException(status_code=400, detail="Username contains invalid characters")
     results = []
 
     async def check_platform(platform, url_template):
@@ -498,7 +566,7 @@ async def social_scan(data: SocialScanRequest, user=Depends(get_current_user)):
         try:
             headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8), headers=headers) as session:
-                async with session.get(url, allow_redirects=True, ssl=False) as resp:
+                async with session.get(url, allow_redirects=True) as resp:
                     found = resp.status == 200
                     return {"platform": platform, "url": url, "found": found, "status_code": resp.status}
         except Exception:
@@ -522,11 +590,10 @@ async def social_scan(data: SocialScanRequest, user=Depends(get_current_user)):
 # --- E-commerce Supplier Scanner ---
 @api_router.post("/tools/ecommerce-scan")
 async def ecommerce_scan(data: EcommerceScanRequest, user=Depends(get_current_user)):
-    url = data.url.strip()
-    if not url.startswith("http"):
-        url = f"https://{url}"
+    await check_usage_limit(user)
+    url = require_public_url(data.url)
     parsed = urlparse(url)
-    domain = parsed.netloc or parsed.path.split("/")[0]
+    domain = parsed.hostname or parsed.path.split("/")[0]
 
     result = {"url": url, "domain": domain, "trust_score": 0, "checks": {}, "red_flags": [], "green_flags": [], "recommendation": ""}
 
@@ -544,7 +611,7 @@ async def ecommerce_scan(data: EcommerceScanRequest, user=Depends(get_current_us
 
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-            async with session.get(url, ssl=False) as resp:
+            async with session.get(url) as resp:
                 result["checks"]["accessible"] = resp.status == 200
                 if resp.status == 200:
                     result["trust_score"] += 15
@@ -590,11 +657,10 @@ async def ecommerce_scan(data: EcommerceScanRequest, user=Depends(get_current_us
 # --- Website Safety Scanner ---
 @api_router.post("/tools/website-safety")
 async def website_safety(data: WebsiteSafetyRequest, user=Depends(get_current_user)):
-    url = data.url.strip()
-    if not url.startswith("http"):
-        url = f"https://{url}"
+    await check_usage_limit(user)
+    url = require_public_url(data.url)
     parsed = urlparse(url)
-    domain = parsed.netloc or parsed.path.split("/")[0]
+    domain = parsed.hostname or parsed.path.split("/")[0]
 
     result = {"url": url, "domain": domain, "safety_score": 0, "checks": {}, "threats": [], "safe_indicators": [], "overall_rating": "Unknown"}
 
@@ -614,7 +680,7 @@ async def website_safety(data: WebsiteSafetyRequest, user=Depends(get_current_us
 
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-            async with session.get(url, ssl=False) as resp:
+            async with session.get(url) as resp:
                 result["checks"]["accessible"] = True
                 result["checks"]["status_code"] = resp.status
                 result["safety_score"] += 15
@@ -702,37 +768,19 @@ async def get_dashboard_stats(user=Depends(get_current_user)):
     return {"total_scans": total_scans, "scan_types": type_counts, "recent_scans": recent, "member_since": user.get("created_at", "")}
 
 # --- Crypto Address Checker ---
-CRYPTO_PATTERNS = {
-    "bitcoin": r"^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$",
-    "ethereum": r"^0x[a-fA-F0-9]{40}$",
-    "solana": r"^[1-9A-HJ-NP-Za-km-z]{32,44}$",
-    "litecoin": r"^[LM3][a-km-zA-HJ-NP-Z1-9]{26,33}$",
-    "dogecoin": r"^D[5-9A-HJ-NP-U][1-9A-HJ-NP-Za-km-z]{32}$",
-    "tron": r"^T[a-zA-Z0-9]{33}$",
-    "ripple": r"^r[0-9a-zA-Z]{24,34}$",
-}
-
-BLOCKCHAIN_EXPLORERS = {
-    "bitcoin": "https://blockchair.com/bitcoin/address/{}",
-    "ethereum": "https://etherscan.io/address/{}",
-    "solana": "https://solscan.io/account/{}",
-    "litecoin": "https://blockchair.com/litecoin/address/{}",
-    "tron": "https://tronscan.org/#/address/{}",
-}
-
 @api_router.post("/tools/crypto-check")
 async def crypto_address_check(data: CryptoAddressRequest, user=Depends(get_current_user)):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    await check_usage_limit(user)
     api_key = os.environ.get("EMERGENT_LLM_KEY")
+    LlmChat = UserMessage = None
+    if api_key:
+        try:
+            LlmChat, UserMessage = load_llm_client()
+        except ImportError:
+            api_key = None
     
     address = data.address.strip()
-    detected_chain = None
-    
-    # Auto-detect chain
-    for chain, pattern in CRYPTO_PATTERNS.items():
-        if re.match(pattern, address):
-            detected_chain = chain
-            break
+    detected_chain = detect_crypto_chain(address)
     
     if data.chain != "auto" and data.chain:
         detected_chain = data.chain.lower()
@@ -741,7 +789,7 @@ async def crypto_address_check(data: CryptoAddressRequest, user=Depends(get_curr
         "address": address,
         "chain": detected_chain or "unknown",
         "valid_format": detected_chain is not None,
-        "explorer_url": BLOCKCHAIN_EXPLORERS.get(detected_chain, "").format(address) if detected_chain else None,
+        "explorer_url": crypto_explorer_url(detected_chain, address),
         "risk_assessment": {},
         "ai_analysis": None
     }
@@ -766,8 +814,8 @@ async def crypto_address_check(data: CryptoAddressRequest, user=Depends(get_curr
                             if tx_data.get("status") == "1":
                                 result["recent_transactions"] = len(tx_data.get("result", []))
                                 result["has_activity"] = result["recent_transactions"] > 0
-        except Exception as e:
-            result["blockchain_error"] = str(e)
+        except Exception:
+            result["blockchain_error"] = "Blockchain lookup failed"
     
     # AI Risk Analysis
     if api_key and detected_chain:
@@ -799,8 +847,8 @@ async def crypto_address_check(data: CryptoAddressRequest, user=Depends(get_curr
             json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response, re.DOTALL)
             if json_match:
                 result["ai_analysis"] = json.loads(json_match.group())
-        except Exception as e:
-            result["ai_error"] = str(e)
+        except Exception:
+            result["ai_error"] = "AI analysis unavailable"
     
     scan_id = str(uuid.uuid4())
     scan = {
@@ -815,28 +863,21 @@ async def crypto_address_check(data: CryptoAddressRequest, user=Depends(get_curr
 # --- Social Media Authenticity Checker ---
 @api_router.post("/tools/social-authenticity")
 async def social_authenticity_check(data: SocialAuthenticityRequest, user=Depends(get_current_user)):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    await check_usage_limit(user)
     api_key = os.environ.get("EMERGENT_LLM_KEY")
+    LlmChat = UserMessage = None
+    if api_key:
+        try:
+            LlmChat, UserMessage = load_llm_client()
+        except ImportError:
+            api_key = None
     
-    profile_url = data.profile_url.strip()
+    profile_url = require_public_url(data.profile_url)
     platform = data.platform
     
     # Auto-detect platform
     if platform == "auto":
-        if "twitter.com" in profile_url or "x.com" in profile_url:
-            platform = "twitter"
-        elif "instagram.com" in profile_url:
-            platform = "instagram"
-        elif "tiktok.com" in profile_url:
-            platform = "tiktok"
-        elif "youtube.com" in profile_url:
-            platform = "youtube"
-        elif "linkedin.com" in profile_url:
-            platform = "linkedin"
-        elif "facebook.com" in profile_url:
-            platform = "facebook"
-        else:
-            platform = "unknown"
+        platform = detect_social_platform(profile_url)
     
     result = {
         "profile_url": profile_url,
@@ -853,7 +894,7 @@ async def social_authenticity_check(data: SocialAuthenticityRequest, user=Depend
     try:
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), headers=headers) as session:
-            async with session.get(profile_url, ssl=False) as resp:
+            async with session.get(profile_url) as resp:
                 result["accessible"] = resp.status == 200
                 if resp.status == 200:
                     body = await resp.text()
@@ -869,8 +910,8 @@ async def social_authenticity_check(data: SocialAuthenticityRequest, user=Depend
                         if match:
                             result["metrics"]["followers_text"] = match.group(1)
                             break
-    except Exception as e:
-        result["fetch_error"] = str(e)
+    except Exception:
+        result["fetch_error"] = "Profile page could not be fetched"
     
     # AI Authenticity Analysis
     if api_key:
@@ -904,8 +945,8 @@ async def social_authenticity_check(data: SocialAuthenticityRequest, user=Depend
                 result["authenticity_score"] = ai_result.get("authenticity_score", 50)
                 result["bot_indicators"] = ai_result.get("bot_indicators", [])
                 result["genuine_indicators"] = ai_result.get("genuine_indicators", [])
-        except Exception as e:
-            result["ai_error"] = str(e)
+        except Exception:
+            result["ai_error"] = "AI analysis unavailable"
     
     scan_id = str(uuid.uuid4())
     scan = {
@@ -920,8 +961,14 @@ async def social_authenticity_check(data: SocialAuthenticityRequest, user=Depend
 # --- Commerce Price Checker ---
 @api_router.post("/tools/price-check")
 async def price_check(data: PriceCheckRequest, user=Depends(get_current_user)):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    await check_usage_limit(user)
     api_key = os.environ.get("EMERGENT_LLM_KEY")
+    LlmChat = UserMessage = None
+    if api_key:
+        try:
+            LlmChat, UserMessage = load_llm_client()
+        except ImportError:
+            api_key = None
     
     product_name = data.product_name.strip()
     category = data.category
@@ -947,7 +994,7 @@ async def price_check(data: PriceCheckRequest, user=Depends(get_current_user)):
         try:
             headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10), headers=headers) as session:
-                async with session.get(platform["search_url"], ssl=False) as resp:
+                async with session.get(platform["search_url"]) as resp:
                     if resp.status == 200:
                         body = await resp.text()
                         # Extract prices from HTML
@@ -963,7 +1010,7 @@ async def price_check(data: PriceCheckRequest, user=Depends(get_current_user)):
                                     price = float(m.replace(',', ''))
                                     if 0.01 < price < 100000:  # Reasonable price range
                                         prices.append(price)
-                                except:
+                                except ValueError:
                                     pass
                         
                         if prices:
@@ -977,8 +1024,8 @@ async def price_check(data: PriceCheckRequest, user=Depends(get_current_user)):
                                 "accessible": True
                             }
                         return {"platform": platform["name"], "search_url": platform["search_url"], "accessible": True, "no_prices_found": True}
-        except Exception as e:
-            return {"platform": platform["name"], "search_url": platform["search_url"], "accessible": False, "error": str(e)}
+        except Exception:
+            return {"platform": platform["name"], "search_url": platform["search_url"], "accessible": False, "error": "Platform lookup failed"}
     
     tasks = [check_platform(p) for p in platforms_to_check]
     price_results = await asyncio.gather(*tasks)
@@ -1030,8 +1077,8 @@ async def price_check(data: PriceCheckRequest, user=Depends(get_current_user)):
             json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response, re.DOTALL)
             if json_match:
                 result["market_analysis"] = json.loads(json_match.group())
-        except Exception as e:
-            result["ai_error"] = str(e)
+        except Exception:
+            result["ai_error"] = "AI analysis unavailable"
     
     scan_id = str(uuid.uuid4())
     scan = {
@@ -1054,8 +1101,14 @@ SUPPLIER_DIRECTORIES = {
 
 @api_router.post("/tools/supplier-directory")
 async def supplier_directory_scan(data: SupplierDirectoryRequest, user=Depends(get_current_user)):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    await check_usage_limit(user)
     api_key = os.environ.get("EMERGENT_LLM_KEY")
+    LlmChat = UserMessage = None
+    if api_key:
+        try:
+            LlmChat, UserMessage = load_llm_client()
+        except ImportError:
+            api_key = None
     
     supplier_name = data.supplier_name.strip()
     target_platform = data.platform
@@ -1074,7 +1127,7 @@ async def supplier_directory_scan(data: SupplierDirectoryRequest, user=Depends(g
         try:
             headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12), headers=headers) as session:
-                async with session.get(search_url, ssl=False, allow_redirects=True) as resp:
+                async with session.get(search_url, allow_redirects=True) as resp:
                     found = False
                     details = {}
                     if resp.status == 200:
@@ -1096,13 +1149,13 @@ async def supplier_directory_scan(data: SupplierDirectoryRequest, user=Depends(g
                         "trust_base": directory["trust_base"],
                         "details": details
                     }
-        except Exception as e:
+        except Exception:
             return {
                 "directory": directory["name"],
                 "search_url": search_url,
                 "found": False,
                 "accessible": False,
-                "error": str(e)
+                "error": "Directory lookup failed"
             }
     
     directories_to_check = SUPPLIER_DIRECTORIES
@@ -1152,8 +1205,8 @@ async def supplier_directory_scan(data: SupplierDirectoryRequest, user=Depends(g
             json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response, re.DOTALL)
             if json_match:
                 result["ai_assessment"] = json.loads(json_match.group())
-        except Exception as e:
-            result["ai_error"] = str(e)
+        except Exception:
+            result["ai_error"] = "AI analysis unavailable"
     
     scan_id = str(uuid.uuid4())
     scan = {
@@ -1195,17 +1248,20 @@ DARK_WEB_TIPS = [
     {"category": "Marketplace Safety", "tip": "Use escrow services for high-value transactions. Never pay via gift cards or wire transfers", "priority": "high"},
 ]
 
-RECENT_BREACH_DATA = [
-    {"date": "2025-01", "entity": "Major Tech Company", "records": "500M+", "data_exposed": "emails, hashed passwords"},
-    {"date": "2025-02", "entity": "Healthcare Provider", "records": "10M", "data_exposed": "SSN, medical records"},
-    {"date": "2024-12", "entity": "E-commerce Platform", "records": "200M", "data_exposed": "names, addresses, partial cards"},
-    {"date": "2024-11", "entity": "Social Media App", "records": "1B+", "data_exposed": "phone numbers, profile data"},
-]
+# Logic.IQ does not ingest a live breach feed. Keep this list empty rather than
+# showing invented incidents as if they were current intelligence.
+RECENT_BREACH_DATA = []
 
 @api_router.post("/tools/darkweb-check")
 async def darkweb_check(data: DarkWebCheckRequest, user=Depends(get_current_user)):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    await check_usage_limit(user)
     api_key = os.environ.get("EMERGENT_LLM_KEY")
+    LlmChat = UserMessage = None
+    if api_key:
+        try:
+            LlmChat, UserMessage = load_llm_client()
+        except ImportError:
+            api_key = None
     
     query = data.query.strip()
     check_type = data.check_type
@@ -1225,8 +1281,9 @@ async def darkweb_check(data: DarkWebCheckRequest, user=Depends(get_current_user
     
     # URL Check
     if check_type == "url":
-        parsed = urlparse(query if query.startswith("http") else f"https://{query}")
-        domain = parsed.netloc or parsed.path.split("/")[0]
+        url = require_public_url(query)
+        parsed = urlparse(url)
+        domain = parsed.hostname or parsed.path.split("/")[0]
         
         # Check against known scam patterns
         for scam_type, patterns in KNOWN_SCAM_DOMAINS.items():
@@ -1238,17 +1295,17 @@ async def darkweb_check(data: DarkWebCheckRequest, user=Depends(get_current_user
         # Check for suspicious TLDs
         suspicious_tlds = [".xyz", ".top", ".pw", ".cc", ".tk", ".ml", ".ga", ".cf", ".gq"]
         if any(domain.endswith(tld) for tld in suspicious_tlds):
-            result["scam_indicators"].append(f"Uses high-risk TLD commonly associated with scams")
+            result["scam_indicators"].append("Uses high-risk TLD commonly associated with scams")
             result["threat_score"] += 15
         
         # Check domain age and SSL
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-                async with session.get(f"https://{domain}", ssl=False) as resp:
+                async with session.get(f"https://{domain}") as resp:
                     result["site_accessible"] = resp.status == 200
                     if resp.status == 200:
                         result["legitimate_indicators"].append("Site is accessible")
-        except:
+        except Exception:
             result["site_accessible"] = False
             result["scam_indicators"].append("Site is not accessible or blocking requests")
             result["threat_score"] += 10
@@ -1261,7 +1318,7 @@ async def darkweb_check(data: DarkWebCheckRequest, user=Depends(get_current_user
                 s.connect((domain, 443))
                 result["has_ssl"] = True
                 result["legitimate_indicators"].append("Has valid SSL certificate")
-        except:
+        except Exception:
             result["has_ssl"] = False
             result["scam_indicators"].append("No valid SSL certificate")
             result["threat_score"] += 20
@@ -1300,15 +1357,7 @@ async def darkweb_check(data: DarkWebCheckRequest, user=Depends(get_current_user
                 result["scam_indicators"].append(f"Domain associated with {forum['name']} - {forum['known_for']}")
                 result["threat_score"] += 40
     
-    # Calculate threat level
-    if result["threat_score"] >= 70:
-        result["threat_level"] = "critical"
-    elif result["threat_score"] >= 50:
-        result["threat_level"] = "high"
-    elif result["threat_score"] >= 25:
-        result["threat_level"] = "medium"
-    else:
-        result["threat_level"] = "low"
+    result["threat_level"] = threat_level_from_score(result["threat_score"])
     
     # Add related threats info
     result["related_threats"] = CLEARWEB_SUSPICIOUS_FORUMS[:3]
@@ -1340,8 +1389,8 @@ async def darkweb_check(data: DarkWebCheckRequest, user=Depends(get_current_user
             json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', response, re.DOTALL)
             if json_match:
                 result["ai_analysis"] = json.loads(json_match.group())
-        except Exception as e:
-            result["ai_error"] = str(e)
+        except Exception:
+            result["ai_error"] = "AI analysis unavailable"
     
     scan_id = str(uuid.uuid4())
     scan = {
@@ -1360,7 +1409,11 @@ async def get_darkweb_tips(user=Depends(get_current_user)):
 
 @api_router.get("/darkweb/recent-breaches")
 async def get_recent_breaches(user=Depends(get_current_user)):
-    return {"breaches": RECENT_BREACH_DATA, "total": len(RECENT_BREACH_DATA)}
+    return {
+        "breaches": RECENT_BREACH_DATA,
+        "total": len(RECENT_BREACH_DATA),
+        "note": "Logic.IQ does not currently ingest a live breach feed. Use Have I Been Pwned for breach lookups.",
+    }
 
 @api_router.get("/darkweb/suspicious-forums")
 async def get_suspicious_forums(user=Depends(get_current_user)):
@@ -1386,7 +1439,8 @@ async def get_darkweb_stats(user=Depends(get_current_user)):
         "threat_distribution": threat_dist,
         "tips_count": len(DARK_WEB_TIPS),
         "known_forums": len(CLEARWEB_SUSPICIOUS_FORUMS),
-        "recent_breaches": len(RECENT_BREACH_DATA)
+        "recent_breaches": len(RECENT_BREACH_DATA),
+        "breach_feed": "unavailable",
     }
 
 # ============================================================
@@ -1490,30 +1544,31 @@ async def check_watchlist_item(item_id: str, user=Depends(get_current_user)):
     result = None
     if item["item_type"] == "domain":
         # Simple domain check
-        domain = item["value"]
+        domain = require_public_hostname(item["value"])
         result = {"domain": domain, "status": "unknown", "dns": False, "ssl": False}
         try:
             socket.gethostbyname(domain)
             result["dns"] = True
             result["status"] = "active"
-        except:
+        except Exception:
             result["status"] = "inactive"
     
     elif item["item_type"] == "crypto":
         # Quick crypto check
         address = item["value"]
-        result = {"address": address, "valid": True}
+        chain = detect_crypto_chain(address)
+        result = {"address": address, "valid": chain is not None, "chain": chain or "unknown"}
     
     elif item["item_type"] == "url":
         # URL safety check
-        url = item["value"]
+        url = require_public_url(item["value"])
         result = {"url": url, "accessible": False}
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-                async with session.get(url if url.startswith("http") else f"https://{url}", ssl=False) as resp:
+                async with session.get(url) as resp:
                     result["accessible"] = resp.status == 200
                     result["status_code"] = resp.status
-        except:
+        except Exception:
             pass
     
     # Update watchlist item
@@ -1548,7 +1603,8 @@ async def create_api_key(data: APIKeyRequest, user=Depends(get_current_user)):
         "id": key_id,
         "user_id": user["id"],
         "name": data.name,
-        "key": api_key,
+        "key_hash": hash_api_key(api_key),
+        "key_preview": api_key_preview(api_key),
         "active": True,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "last_used": None
@@ -1566,14 +1622,8 @@ async def list_api_keys(user=Depends(get_current_user)):
     
     keys = await db.api_keys.find(
         {"user_id": user["id"], "active": True},
-        {"_id": 0, "key": 0}  # Don't return full key
+        {"_id": 0, "key_hash": 0}
     ).to_list(10)
-    
-    # Add masked key
-    for key in keys:
-        key_doc = await db.api_keys.find_one({"id": key["id"]}, {"_id": 0, "key": 1})
-        if key_doc:
-            key["key_preview"] = key_doc["key"][:8] + "..." + key_doc["key"][-4:]
     
     return {"keys": keys}
 
@@ -1677,14 +1727,14 @@ async def generate_scan_report(scan_id: str, user=Depends(get_current_user)):
         <div class="section">
             <div class="section-title">Scan Input</div>
             <div class="result-box">
-                <pre style="margin: 0; white-space: pre-wrap;">{json.dumps(scan.get('input', {}), indent=2)}</pre>
+                <pre style="margin: 0; white-space: pre-wrap;">{html.escape(json.dumps(scan.get('input', {}), indent=2))}</pre>
             </div>
         </div>
         
         <div class="section">
             <div class="section-title">Results</div>
             <div class="result-box">
-                <pre style="margin: 0; white-space: pre-wrap;">{json.dumps(scan.get('results', {}), indent=2)}</pre>
+                <pre style="margin: 0; white-space: pre-wrap;">{html.escape(json.dumps(scan.get('results', {}), indent=2))}</pre>
             </div>
         </div>
         
@@ -1854,10 +1904,11 @@ def get_user_badges(report_count: int) -> List[dict]:
     return badges
 
 app.include_router(api_router)
+cors_origins = [origin.strip() for origin in os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_credentials=cors_origins != ["*"],
+    allow_origins=cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

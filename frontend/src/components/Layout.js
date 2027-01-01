@@ -24,7 +24,7 @@ const navItems = [
   { path: '/tools/safety', label: 'Website Safety', icon: Shield },
   { type: 'divider', label: 'Intelligence' },
   { path: '/tools/darkweb', label: 'Dark Web Intel', icon: Skull, highlight: true },
-  { path: '/threat-feed', label: 'Threat Feed', icon: Radio, badge: 'LIVE' },
+  { path: '/threat-feed', label: 'Threat Feed', icon: Radio },
   { path: '/watchlist', label: 'Watchlist', icon: Eye },
   { path: '/history', label: 'Scan History', icon: History },
   { type: 'divider', label: 'Account' },

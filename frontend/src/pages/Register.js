@@ -16,7 +16,7 @@ export default function Register() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!name || !email || !password) { toast.error('Please fill in all fields'); return; }
-    if (password.length < 6) { toast.error('Password must be at least 6 characters'); return; }
+    if (password.length < 8) { toast.error('Password must be at least 8 characters'); return; }
     setLoading(true);
     try {
       await register(name, email, password);
@@ -73,7 +73,7 @@ export default function Register() {
                 <input
                   type={showPw ? 'text' : 'password'} value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="glass-input pr-12" placeholder="Min. 6 characters"
+                  className="glass-input pr-12" placeholder="Min. 8 characters"
                   data-testid="register-password-input"
                 />
                 <button type="button" onClick={() => setShowPw(!showPw)}

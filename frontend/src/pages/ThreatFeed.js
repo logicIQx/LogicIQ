@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   Radio, AlertTriangle, Database, Shield, Lightbulb, 
-  RefreshCw, ExternalLink, Flag, Award, Trophy
+  RefreshCw, Flag, Award, Trophy
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -69,11 +69,7 @@ export default function ThreatFeed() {
   const [reportData, setReportData] = useState({ url: '', scam_type: 'phishing', description: '' });
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const [feedRes, leaderboardRes, reportsRes] = await Promise.all([
         authAxios('get', '/threat-feed'),
@@ -87,7 +83,11 @@ export default function ThreatFeed() {
       console.error('Failed to fetch threat feed', err);
     }
     setLoading(false);
-  };
+  }, [authAxios]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   const refreshFeed = async () => {
     setRefreshing(true);
@@ -135,7 +135,7 @@ export default function ThreatFeed() {
             </div>
             <div>
               <h1 className="text-xl font-bold" style={{ fontFamily: 'Plus Jakarta Sans' }}>Threat Feed</h1>
-              <p className="text-xs text-white/40">Real-time security intelligence & community reports</p>
+              <p className="text-xs text-white/40">Curated safety tips and community scam reports</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -160,7 +160,7 @@ export default function ThreatFeed() {
       {/* Tabs */}
       <div className="flex gap-2 border-b border-white/5 pb-2 animate-fade-in-delay-1">
         {[
-          { id: 'feed', label: 'Live Feed', icon: Radio },
+          { id: 'feed', label: 'Feed', icon: Radio },
           { id: 'community', label: 'Community Reports', icon: Flag },
           { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
         ].map(tab => {

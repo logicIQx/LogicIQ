@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   Eye, Plus, Trash2, RefreshCw, Globe, Mail, Wallet, Link2,
@@ -34,7 +34,7 @@ const StatusBadge = ({ status }) => {
 };
 
 export default function Watchlist() {
-  const { authAxios, user } = useAuth();
+  const { authAxios } = useAuth();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState({});
@@ -43,20 +43,20 @@ export default function Watchlist() {
   const [adding, setAdding] = useState(false);
   const [limit, setLimit] = useState(5);
 
-  useEffect(() => {
-    fetchWatchlist();
-  }, []);
-
-  const fetchWatchlist = async () => {
+  const fetchWatchlist = useCallback(async () => {
     try {
       const res = await authAxios('get', '/watchlist');
       setItems(res.data.items);
       setLimit(res.data.limit);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load watchlist');
     }
     setLoading(false);
-  };
+  }, [authAxios]);
+
+  useEffect(() => {
+    fetchWatchlist();
+  }, [fetchWatchlist]);
 
   const addItem = async () => {
     if (!newItem.value.trim()) {
@@ -82,7 +82,7 @@ export default function Watchlist() {
       await authAxios('delete', `/watchlist/${itemId}`);
       setItems(items.filter(i => i.id !== itemId));
       toast.success('Removed from watchlist');
-    } catch (err) {
+    } catch {
       toast.error('Failed to remove item');
     }
   };
@@ -109,7 +109,7 @@ export default function Watchlist() {
       setItems(items.map(i => 
         i.id === itemId ? { ...i, alert_on_change: !currentValue } : i
       ));
-    } catch (err) {
+    } catch {
       toast.error('Failed to update');
     }
   };
