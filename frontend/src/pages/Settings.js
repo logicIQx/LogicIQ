@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { 
-  User, Key, CreditCard, Shield, Bell, Copy, Plus, Trash2, 
-  CheckCircle, Eye, EyeOff, AlertTriangle, Crown, Zap
+  User, Key, CreditCard, Shield, Copy, Plus, Trash2,
+  CheckCircle, AlertTriangle, Crown, Zap
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -44,7 +44,7 @@ const UsageBar = ({ used, limit, label }) => {
 };
 
 export default function Settings() {
-  const { authAxios, user, refreshUser } = useAuth();
+  const { authAxios, user } = useAuth();
   const [activeTab, setActiveTab] = useState('account');
   const [usage, setUsage] = useState(null);
   const [apiKeys, setApiKeys] = useState([]);
@@ -54,11 +54,7 @@ export default function Settings() {
   const [creatingKey, setCreatingKey] = useState(false);
   const [showNewKey, setShowNewKey] = useState(null);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const [usageRes, tiersRes] = await Promise.all([
         authAxios('get', '/usage'),
@@ -76,7 +72,11 @@ export default function Settings() {
       console.error('Failed to fetch settings data', err);
     }
     setLoading(false);
-  };
+  }, [authAxios, user?.tier_info?.api_access]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   const createApiKey = async () => {
     if (!newKeyName.trim()) {
@@ -102,7 +102,7 @@ export default function Settings() {
       await authAxios('delete', `/api-keys/${keyId}`);
       fetchData();
       toast.success('API key revoked');
-    } catch (err) {
+    } catch {
       toast.error('Failed to revoke API key');
     }
   };
@@ -478,8 +478,8 @@ export default function Settings() {
             <div className="flex items-center gap-3">
               <CreditCard className="w-5 h-5" style={{ color: '#FFB800' }} />
               <div>
-                <p className="text-sm font-medium">Secure Payments via Stripe</p>
-                <p className="text-xs text-white/40">Subscription management coming soon</p>
+                <p className="text-sm font-medium">Paid plans are listed for reference</p>
+                <p className="text-xs text-white/40">Checkout is not implemented. New accounts start on the Free tier.</p>
               </div>
             </div>
           </div>

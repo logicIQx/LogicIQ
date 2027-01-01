@@ -4,17 +4,17 @@ import { Globe, Mail, FileSearch, Users, ShoppingCart, Shield, Zap, ArrowRight, 
 const tools = [
   { icon: Globe, title: 'Domain Checker', desc: 'Verify DNS, SSL, and HTTP health for any domain in bulk', color: '#00F0FF' },
   { icon: Mail, title: 'Email Verifier', desc: 'Validate emails with MX records and disposable detection', color: '#7000FF' },
-  { icon: FileSearch, title: 'AI Plagiarism Checker', desc: 'Detect AI-generated content with GPT-5.2 analysis', color: '#00FF94' },
-  { icon: Users, title: 'Social Scanner', desc: 'Find profiles across 10+ platforms instantly', color: '#FFB800' },
+  { icon: FileSearch, title: 'AI Plagiarism Checker', desc: 'Optional AI-assisted content analysis when an LLM key is configured', color: '#00FF94' },
+  { icon: Users, title: 'Social Scanner', desc: 'Look up a username on a fixed list of public profile URLs', color: '#FFB800' },
   { icon: ShoppingCart, title: 'Supplier Scanner', desc: 'Assess e-commerce trust before you buy', color: '#FF2E2E' },
   { icon: Shield, title: 'Website Safety', desc: 'Audit security headers, SSL, and threat indicators', color: '#00F0FF' },
 ];
 
 const stats = [
-  { value: '10+', label: 'Scanning Tools' },
-  { value: '50+', label: 'Batch Processing' },
-  { value: 'GPT-5.2', label: 'AI Powered' },
-  { value: 'Real-time', label: 'Results' },
+  { value: '11', label: 'Scanning Tools' },
+  { value: 'Batch', label: 'Domain & Email Checks' },
+  { value: 'JWT', label: 'Account Auth' },
+  { value: 'History', label: 'Saved Scans' },
 ];
 
 export default function Landing() {
@@ -39,10 +39,10 @@ export default function Landing() {
           </span>
         </div>
         <div className="flex items-center gap-3">
-          <Link to="/login" className="btn-secondary text-sm !h-10 !px-6" data-testid="landing-login-btn">
+          <Link to="/login" className="btn-secondary text-sm !h-10 !px-4 sm:!px-6 whitespace-nowrap" data-testid="landing-login-btn">
             Sign In
           </Link>
-          <Link to="/register" className="btn-primary text-sm !h-10 !px-6" data-testid="landing-register-btn">
+          <Link to="/register" className="btn-primary text-sm !h-10 !px-4 sm:!px-6 whitespace-nowrap" data-testid="landing-register-btn">
             Get Started
           </Link>
         </div>
@@ -65,8 +65,8 @@ export default function Landing() {
           </h1>
 
           <p className="text-base md:text-lg text-white/50 max-w-2xl mb-10 leading-relaxed animate-fade-in-delay-1">
-            Domain checks, email verification, AI plagiarism detection, social media scanning,
-            and e-commerce trust analysis. Everything you need to stay safe and productive online.
+            Domain checks, email verification, website safety scans, social profile lookups,
+            and e-commerce trust analysis. Optional AI analysis is available when an LLM key is configured.
           </p>
 
           <div className="flex flex-wrap gap-4 animate-fade-in-delay-2">
@@ -172,7 +172,7 @@ export default function Landing() {
       <footer className="relative z-10 px-6 md:px-12 lg:px-24 py-8 border-t border-white/5">
         <div className="flex items-center justify-between text-xs text-white/30">
           <span>Logic.IQ - AI Intelligence Toolkit</span>
-          <span>Built with GPT-5.2</span>
+          <span>Open-source verification toolkit</span>
         </div>
       </footer>
     </div>

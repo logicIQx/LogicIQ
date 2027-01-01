@@ -9,7 +9,7 @@
     "sidePanel"
   ],
   "host_permissions": [
-    "https://smartscan-ext.preview.emergentagent.com/*"
+    "http://localhost:8000/*"
   ],
   "action": {
     "default_title": "Logic.IQ",

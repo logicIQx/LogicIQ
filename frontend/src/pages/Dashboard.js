@@ -13,13 +13,13 @@ const toolCards = [
   { path: '/tools/email', icon: Mail, title: 'Email Verifier', desc: 'Validate emails in batch', color: '#7000FF', key: 'email_verify' },
   { path: '/tools/crypto', icon: Wallet, title: 'Crypto Checker', desc: 'Verify wallet addresses', color: '#F7931A', key: 'crypto_check' },
   { path: '/tools/plagiarism', icon: FileSearch, title: 'Plagiarism Checker', desc: 'AI content detection', color: '#00FF94', key: 'plagiarism_check' },
-  { path: '/tools/authenticity', icon: Bot, title: 'Bot Detector', desc: 'Detect fake followers', color: '#FF2E2E', key: 'social_authenticity' },
-  { path: '/tools/social', icon: Users, title: 'Social Scanner', desc: 'Find profiles on 10+ sites', color: '#FFB800', key: 'social_scan' },
+  { path: '/tools/authenticity', icon: Bot, title: 'Bot Detector', desc: 'Optional AI profile review', color: '#FF2E2E', key: 'social_authenticity' },
+  { path: '/tools/social', icon: Users, title: 'Social Scanner', desc: 'Look up public profile URLs', color: '#FFB800', key: 'social_scan' },
   { path: '/tools/ecommerce', icon: ShoppingCart, title: 'Supplier Scanner', desc: 'E-commerce trust score', color: '#FF6B00', key: 'ecommerce_scan' },
   { path: '/tools/supplier', icon: Building2, title: 'Directory Scanner', desc: 'B2B supplier verification', color: '#7000FF', key: 'supplier_directory' },
   { path: '/tools/price', icon: DollarSign, title: 'Price Checker', desc: 'Compare product prices', color: '#00FF94', key: 'price_check' },
   { path: '/tools/safety', icon: Shield, title: 'Website Safety', desc: 'Security audit & threats', color: '#00F0FF', key: 'website_safety' },
-  { path: '/tools/darkweb', icon: Skull, title: 'Dark Web Intel', desc: 'Scam & breach detection', color: '#FF2E2E', key: 'darkweb_check', highlight: true },
+  { path: '/tools/darkweb', icon: Skull, title: 'Threat Checks', desc: 'Heuristic scam and URL checks', color: '#FF2E2E', key: 'darkweb_check', highlight: true },
 ];
 
 const typeLabels = {

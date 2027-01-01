@@ -1,6 +1,6 @@
 // Logic.IQ Chrome Extension - Side Panel JavaScript
 
-const API_BASE = 'https://smartscan-ext.preview.emergentagent.com/api';
+const API_BASE = 'http://localhost:8000/api';
 
 // State
 let token = null;

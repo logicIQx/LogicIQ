@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { 
-  Skull, Search, AlertTriangle, CheckCircle, Shield, Eye, 
-  Globe, Mail, User, Link2, TrendingUp, Info, AlertCircle,
-  Database, Lock, Zap, ExternalLink, ChevronRight
+  Skull, Search, AlertTriangle, CheckCircle, Shield, Eye,
+  Globe, Mail, User, Link2, Info, AlertCircle,
+  Database, Zap
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -168,7 +168,7 @@ export default function DarkWebDashboard() {
           </div>
           <div>
             <h1 className="text-xl font-bold" style={{ fontFamily: 'Plus Jakarta Sans' }}>Dark Web Intelligence</h1>
-            <p className="text-xs text-white/40">Scam detection, breach monitoring & threat analysis</p>
+            <p className="text-xs text-white/40">Heuristic scam checks and safety tips. This is not a live dark-web crawl.</p>
           </div>
         </div>
       </div>
@@ -205,7 +205,7 @@ export default function DarkWebDashboard() {
         <div className="glass-card p-4">
           <div className="flex items-center gap-2 mb-2">
             <Database className="w-4 h-4" style={{ color: '#FF6B00' }} />
-            <span className="text-xs text-white/40">Recent Breaches</span>
+            <span className="text-xs text-white/40">Breach Feed</span>
           </div>
           <p className="text-2xl font-bold">{dashboardLoading ? '-' : stats?.recent_breaches || 0}</p>
         </div>
@@ -508,16 +508,22 @@ export default function DarkWebDashboard() {
         <div className="space-y-4 animate-fade-in">
           <div className="glass-card-static p-5">
             <div className="flex items-center justify-between mb-4">
-              <h4 className="text-sm font-semibold" style={{ fontFamily: 'Plus Jakarta Sans' }}>Recent Major Data Breaches</h4>
+              <h4 className="text-sm font-semibold" style={{ fontFamily: 'Plus Jakarta Sans' }}>Breach Feed</h4>
               <span className="text-xs px-2 py-1 rounded-full" style={{ background: 'rgba(255,46,46,0.1)', color: '#FF2E2E' }}>
-                {breaches.length} breaches tracked
+                {breaches.length} items
               </span>
             </div>
-            <div className="space-y-3">
-              {breaches.map((breach, i) => (
-                <BreachCard key={i} breach={breach} />
-              ))}
-            </div>
+            {breaches.length === 0 ? (
+              <p className="text-sm text-white/50">
+                Logic.IQ does not currently ingest a live breach feed. Check HaveIBeenPwned.com to see whether an email address appears in known breaches.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {breaches.map((breach, i) => (
+                  <BreachCard key={i} breach={breach} />
+                ))}
+              </div>
+            )}
           </div>
           
           <div className="glass-card p-4" style={{ borderColor: 'rgba(255,184,0,0.15)' }}>
